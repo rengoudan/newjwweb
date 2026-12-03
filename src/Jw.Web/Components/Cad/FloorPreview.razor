@@ -1,18 +1,76 @@
 @using System.Globalization
 @using Jw.Application.Floors
+@using Microsoft.AspNetCore.Components.Web
 @inject FloorSceneService Scenes
+@inject FloorImportService Imports
 @inject UiRunner Ui
 @inject IJSRuntime JS
+@inject IDialogService Dialogs
+@inject FloorService Floors
+@implements IDisposable
 
-@* 図面プレビュー（SVG）。図面座標は Y 上向きなので、Y を反転して描く。ホイールで拡大、ドラッグで移動。 *@
+@* 図面プレビュー（SVG）。図面座標は Y 上向きなので、Y を反転して描く。
+   旧版 JwCanvasControl のツールバー（表示モード・レイヤー・梁番号検索・要確認の移動・拡大縮小・状態欄・工区の凡例）に合わせる。 *@
 <div class="jw-preview">
     <div class="jw-preview-tools">
-        <MudToggleIconButton @bind-Toggled="_showHoles" Icon="@Icons.Material.Outlined.Circle" ToggledIcon="@Icons.Material.Filled.Circle" Size="Size.Small" title="@L["穴"]" />
-        <MudToggleIconButton @bind-Toggled="_showLabels" Icon="@Icons.Material.Outlined.TextFields" ToggledIcon="@Icons.Material.Filled.TextFields" Size="Size.Small" title="@L["梁番号"]" />
-        <MudIconButton Icon="@Icons.Material.Outlined.CenterFocusStrong" Size="Size.Small" OnClick="ResetAsync" title="@L["全体表示"]" />
-        <span class="jw-sub ml-2">@L["ホイール：拡大縮小／ドラッグ：移動／梁をクリック：選択"]</span>
+        <MudButtonGroup Size="Size.Small" Color="Color.Primary">
+            @foreach (var (mode, _) in Modes)
+            {
+                var m = mode;
+                <MudButton Variant="@(_mode == m ? Variant.Filled : Variant.Outlined)" OnClick="() => SetModeAsync(m)">@L[m]</MudButton>
+            }
+        </MudButtonGroup>
+        @if (_mode is null)
+        {
+            <span class="jw-sub">@L["カスタム"]</span>
+        }
+
+        <details class="jw-layer-menu">
+            <summary title="@L["表示する項目を個別に選ぶ"]">@L["レイヤー ▾"]</summary>
+            <div class="jw-layer-list">
+                @foreach (var group in LayerItems.Select(i => i.Group).Distinct())
+                {
+                    <div class="jw-layer-group">@L[group]</div>
+                    @foreach (var (_, layer, name) in LayerItems.Where(i => i.Group == group))
+                    {
+                        var count = CountOf(layer);
+                        <label class="jw-layer-item">
+                            <input type="checkbox" checked="@_layers.Contains(layer)" @onchange="e => ToggleLayerAsync(layer, e.Value is true)" />
+                            @L[name]
+                            @if (count is { } n)
+                            {
+                                <span class="jw-sub">（@n）</span>
+                            }
+                        </label>
+                    }
+                }
+                <button type="button" class="jw-layer-reset" @onclick="() => SetModeAsync(DefaultMode)">@L["標準に戻す"]</button>
+            </div>
+        </details>
+
+        @if (FloorId is not null && JobId is null)
+        {
+            @* 旧版 JwCanvasControl の「範囲選択」：囲んだ梁をまとめて工区に設定する *@
+            <MudButton Size="Size.Small" Variant="@(_rangeMode ? Variant.Filled : Variant.Outlined)" Color="Color.Primary"
+                       OnClick="ToggleRangeAsync" title="@L["ドラッグで範囲を囲んで梁を選び、Enter で工区をまとめて設定（Esc で解除・終了）"]">@L["範囲選択"]</MudButton>
+        }
+        @if (_scene is not null)
+        {
+            <input class="jw-search-input" type="text" placeholder="@L["梁番号で検索（Enter）"]" @bind="_query" @bind:event="oninput" @onkeydown="OnSearchKeyAsync" />
+            <span class="jw-need-nav">
+                <span class="@(_needCheck.Count > 0 ? "jw-need-count jw-need-on" : "jw-need-count")">@(_needCheck.Count > 0 ? L["要確認"] + $" {_needCheck.Count}" : L["要確認 なし"])</span>
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronLeft" Size="Size.Small" Disabled="_needCheck.Count == 0"
+                               OnClick="() => MoveNeedCheckAsync(-1)" title="@L["前の要確認の梁へ"]" />
+                <MudIconButton Icon="@Icons.Material.Outlined.ChevronRight" Size="Size.Small" Disabled="_needCheck.Count == 0"
+                               OnClick="() => MoveNeedCheckAsync(+1)" title="@L["次の要確認の梁へ"]" />
+            </span>
+        }
         <MudSpacer />
-        <span class="jw-legend"><i class="jw-lg-beam"></i>@L["梁"] <i class="jw-lg-warn"></i>@L["要確認"] <i class="jw-lg-pillar"></i>@L["柱"] <i class="jw-lg-hole"></i>@L["穴"] <i class="jw-lg-b"></i>B <i class="jw-lg-bg"></i>BG <i class="jw-lg-brace"></i>@L["ブレース"]</span>
+        <span class="jw-zoom-tools">
+            <MudIconButton Icon="@Icons.Material.Outlined.ZoomIn" Size="Size.Small" OnClick="() => ZoomAsync(1.25)" title="@L["拡大（ホイールでも可）"]" />
+            <MudIconButton Icon="@Icons.Material.Outlined.ZoomOut" Size="Size.Small" OnClick="() => ZoomAsync(1 / 1.25)" title="@L["縮小（ホイールでも可）"]" />
+            <MudIconButton Icon="@Icons.Material.Outlined.CenterFocusStrong" Size="Size.Small" OnClick="ResetAsync" title="@L["全体表示（ダブルクリックでも可）"]" />
+        </span>
     </div>
     @if (_scene is null)
     {
@@ -20,30 +78,119 @@
     }
     else
     {
-        <svg @ref="_svg" class="jw-preview-svg" viewBox="@ViewBox" preserveAspectRatio="xMidYMid meet">
-            <g transform="scale(1,-1)">
-                @foreach (var r in _scene.Rects.Where(r => r.Kind == "pillar"))
+        @if (_layers.Contains(PreviewLayer.GongquColor) && _scene.Gongqus.Count > 0)
+        {
+            <div class="jw-gongqu-legend">
+                <div class="jw-gongqu-title">@L["工区"]</div>
+                @foreach (var g in _scene.Gongqus)
                 {
-                    <rect x="@F(r.X)" y="@F(r.Y)" width="@F(r.W)" height="@F(r.H)" class="jw-sv-pillar" />
+                    <div class="jw-gongqu-row"><i style="background:@g.Color"></i>@(g.Name == "" ? L["未設定"].Value : g.Name)　@(g.Count)本</div>
                 }
-                @foreach (var r in _scene.Rects.Where(r => r.Kind == "beam"))
+            </div>
+        }
+        @if (_rangeMode)
+        {
+            <div class="jw-range-hint">@RangeHint</div>
+        }
+        <svg @ref="_svg" class="@(_rangeMode ? "jw-preview-svg jw-range-on" : "jw-preview-svg")" tabindex="0" @onkeydown="OnPreviewKeyAsync"
+             viewBox="@ViewBox" preserveAspectRatio="xMidYMid meet">
+            <g transform="scale(1,-1)">
+                @if (_layers.Contains(PreviewLayer.Background) && _scene.Background is not null)
+                {
+                    <path d="@_scene.Background" class="jw-sv-drawing" vector-effect="non-scaling-stroke" />
+                }
+                @if (_layers.Contains(PreviewLayer.Fuzhu))
+                {
+                    @foreach (var l in _scene.Lines.Where(l => l.Kind == "fuzhu"))
+                    {
+                        <line x1="@F(l.X1)" y1="@F(l.Y1)" x2="@F(l.X2)" y2="@F(l.Y2)" class="jw-sv-fuzhu" vector-effect="non-scaling-stroke" />
+                    }
+                }
+                @if (_layers.Contains(PreviewLayer.Pillar))
+                {
+                    @foreach (var r in _scene.Rects.Where(r => r.Kind == "pillar"))
+                    {
+                        <rect x="@F(r.X)" y="@F(r.Y)" width="@F(r.W)" height="@F(r.H)" class="jw-sv-pillar" />
+                    }
+                }
+                @foreach (var r in _scene.Rects.Where(r => r.Kind == "beam" && IsBeamVisible(r)))
                 {
                     <rect x="@F(r.X)" y="@F(r.Y)" width="@F(Math.Max(r.W, _hair))" height="@F(Math.Max(r.H, _hair))"
-                          class="@BeamClass(r)" @onclick="() => Select(r)" />
+                          class="@BeamClass(r)" style="@BeamStyle(r)" @onclick="e => OnBeamClickAsync(r, e)"
+                          @onmouseenter="e => HoverBeam(r, e)" @onmouseleave="ClearHover" />
                 }
-                @foreach (var l in _scene.Lines)
+                @if (_layers.Contains(PreviewLayer.DownPillar))
                 {
-                    <line x1="@F(l.X1)" y1="@F(l.Y1)" x2="@F(l.X2)" y2="@F(l.Y2)" class="jw-sv-brace" stroke-width="@F(_hair * 1.5)" />
-                }
-                @if (_showHoles)
-                {
-                    @foreach (var p in _scene.Points)
+                    @foreach (var l in _scene.Lines.Where(l => l.Kind == "downpillar"))
                     {
-                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(p.Kind == "hole" ? _hair * 1.6 : _hair * 3)" class="@($"jw-sv-{p.Kind}")" />
+                        <line x1="@F(l.X1)" y1="@F(l.Y1)" x2="@F(l.X2)" y2="@F(l.Y2)" class="jw-sv-downpillar" stroke-width="@F(_hair * 1.2)" />
+                    }
+                }
+                @if (_layers.Contains(PreviewLayer.Cutting))
+                {
+                    @foreach (var p in _scene.Polygons.Where(p => p.Kind == "cutting"))
+                    {
+                        <polygon points="@p.Points" class="jw-sv-cutting" />
+                    }
+                }
+                @if (_layers.Contains(PreviewLayer.Brace))
+                {
+                    @foreach (var l in _scene.Lines.Where(l => l.Kind == "brace"))
+                    {
+                        <line x1="@F(l.X1)" y1="@F(l.Y1)" x2="@F(l.X2)" y2="@F(l.Y2)" class="jw-sv-brace" stroke-width="@F(_hair * 1.5)" />
+                    }
+                }
+                @if (_layers.Contains(PreviewLayer.Dimension))
+                {
+                    @foreach (var d in _scene.Dimensions)
+                    {
+                        @if (d.Horizontal)
+                        {
+                            <line x1="@F(d.From)" y1="@F(d.At)" x2="@F(d.To)" y2="@F(d.At)" class="jw-sv-dim" stroke-width="@F(_hair)" />
+                            <circle cx="@F(d.From)" cy="@F(d.At)" r="@F(_hair * 1.2)" class="jw-sv-dimdot" />
+                            <circle cx="@F(d.To)" cy="@F(d.At)" r="@F(_hair * 1.2)" class="jw-sv-dimdot" />
+                        }
+                        else
+                        {
+                            <line x1="@F(d.At)" y1="@F(d.From)" x2="@F(d.At)" y2="@F(d.To)" class="jw-sv-dim" stroke-width="@F(_hair)" />
+                            <circle cx="@F(d.At)" cy="@F(d.From)" r="@F(_hair * 1.2)" class="jw-sv-dimdot" />
+                            <circle cx="@F(d.At)" cy="@F(d.To)" r="@F(_hair * 1.2)" class="jw-sv-dimdot" />
+                        }
+                    }
+                }
+                @if (_layers.Contains(PreviewLayer.Hole))
+                {
+                    @foreach (var p in _scene.Points.Where(p => p.Kind == "hole"))
+                    {
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(_hair * 1.6)" class="jw-sv-hole" />
+                    }
+                }
+                @if (_layers.Contains(PreviewLayer.BBG))
+                {
+                    @foreach (var p in _scene.Points.Where(p => p.Kind is "b" or "bg"))
+                    {
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(_hair * 3)" class="@($"jw-sv-{p.Kind}")" />
+                    }
+                }
+                @if (_layers.Contains(PreviewLayer.DownB))
+                {
+                    @foreach (var p in _scene.Points.Where(p => p.Kind is "downb" or "downbg"))
+                    {
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(_hair * 3)" class="@($"jw-sv-{p.Kind}")" />
                     }
                 }
             </g>
-            @if (_showLabels)
+            @if (_layers.Contains(PreviewLayer.Brace))
+            {
+                @* 旧版 DrawLineWithLength：ブレースの長さ（mm）を中央に。縮小時は出さない（jw-detail） *@
+                @foreach (var l in _scene.Lines.Where(l => l.Kind == "brace"))
+                {
+                    var mm = Math.Sqrt((l.X2 - l.X1) * (l.X2 - l.X1) + (l.Y2 - l.Y1) * (l.Y2 - l.Y1)) * _scene.Scale;
+                    <g><text x="@F((l.X1 + l.X2) / 2)" y="@F(-(l.Y1 + l.Y2) / 2)" class="jw-sv-length jw-detail" style="@DimTextStyle"
+                          text-anchor="middle" dominant-baseline="middle">@mm.ToString("#,0")</text></g>
+                }
+            }
+            @if (_layers.Contains(PreviewLayer.BeamCode))
             {
                 @foreach (var r in _scene.Rects.Where(r => r.Kind == "beam" && !string.IsNullOrEmpty(r.Label)))
                 {
@@ -51,13 +198,97 @@
                           text-anchor="middle" dominant-baseline="middle">@r.Label</text></g>
                 }
             }
+            @if (_layers.Contains(PreviewLayer.BBGText))
+            {
+                @* 旧版 DrawInfo：B/BG 番号は金物の左上の角から、向きに応じて 18px 離して描く（文字の左上がその点） *@
+                @foreach (var p in _scene.Points.Where(p => p.Label != ""))
+                {
+                    <g><text x="@F(p.X)" y="@F(-p.Y)" class="jw-sv-label jw-sv-bbgtext jw-detail" style="@LabelStyle(p.Dir)"
+                          text-anchor="start" dominant-baseline="hanging">@p.Label</text></g>
+                }
+            }
+            @if (_layers.Contains(PreviewLayer.Dimension))
+            {
+                @foreach (var d in _scene.Dimensions)
+                {
+                    var hot = _hover is { } hv && IsHotDimension(d, hv);
+                    var lineShift = d.Horizontal ? (0.0, -DimPitchPx * d.Outward * d.Level) : (DimPitchPx * d.Outward * d.Level, 0.0);
+                    var textShift = d.Horizontal
+                        ? (0.0, -d.Outward * (DimPitchPx * d.Level + DimTextGapPx))
+                        : (d.Outward * (DimPitchPx * d.Level + DimTextGapPx), 0.0);
+                    var lineClass = hot ? "jw-sv-dim jw-sv-dim-hot" : "jw-sv-dim";
+                    var textClass = hot ? "jw-sv-dimtext jw-sv-dimtext-hot" : "jw-sv-dimtext";
+                    if (d.Horizontal)
+                    {
+                        <g style="@PxTransform(lineShift.Item1, lineShift.Item2)">
+                            <line x1="@F(d.From)" y1="@F(-d.At)" x2="@F(d.To)" y2="@F(-d.At)" class="@lineClass" />
+                            <circle cx="@F(d.From)" cy="@F(-d.At)" class="jw-sv-dimdot" style="@DimDotStyle" />
+                            <circle cx="@F(d.To)" cy="@F(-d.At)" class="jw-sv-dimdot" style="@DimDotStyle" />
+                        </g>
+                        <g style="@PxTransform(textShift.Item1, textShift.Item2)">
+                            <text x="@F((d.From + d.To) / 2)" y="@F(-d.At)" class="@textClass" style="@(hot ? DimHotTextStyle : DimTextStyle)"
+                                  text-anchor="middle" dominant-baseline="middle">@d.Text</text>
+                        </g>
+                    }
+                    else
+                    {
+                        <g style="@PxTransform(lineShift.Item1, lineShift.Item2)">
+                            <line x1="@F(d.At)" y1="@F(-d.From)" x2="@F(d.At)" y2="@F(-d.To)" class="@lineClass" />
+                            <circle cx="@F(d.At)" cy="@F(-d.From)" class="jw-sv-dimdot" style="@DimDotStyle" />
+                            <circle cx="@F(d.At)" cy="@F(-d.To)" class="jw-sv-dimdot" style="@DimDotStyle" />
+                        </g>
+                        <g style="@PxTransform(textShift.Item1, textShift.Item2)">
+                            <text x="@F(d.At)" y="@F(-(d.From + d.To) / 2)" class="@textClass" style="@(hot ? DimHotTextStyle : DimTextStyle)"
+                                  text-anchor="middle" dominant-baseline="middle"
+                                  transform="rotate(-90 @F(d.At) @F(-(d.From + d.To) / 2))">@d.Text</text>
+                        </g>
+                    }
+                }
+            }
         </svg>
+        @if (_hover is { } hb)
+        {
+            @* 旧版 DrawInfoCard：カーソルの右下に梁の情報を出す *@
+            <div class="jw-infocard" style="left:@F(_hoverX + 16)px;top:@F(_hoverY + 18)px">
+                <div class="jw-infocard-code">@hb.Label</div>
+                <div class="jw-sub">@L["長さ"] @hb.Length.ToString("#,0") mm　@L["端部"] @hb.Ends</div>
+                <div class="jw-sub">@L["穴"] @hb.Holes　@L["工区"] @(hb.Gongqu == "" ? L["未設定"].Value : hb.Gongqu)　CSV @(hb.HasCsv ? "○" : L["対象外"].Value)</div>
+                @if (hb.Warn)
+                {
+                    <div class="jw-infocard-warn">@L["要確認（穴なし）"]</div>
+                }
+                <div class="jw-sub">@L["クリックで選択"]</div>
+            </div>
+        }
+        <div class="jw-preview-status">
+            <span>@($"縮尺 1/{_scene.Scale:0.#}")</span>
+            <span>@($"梁 {_beamCount}・柱 {_pillarCount}・穴 {_holeCount}・B/BG {_bbgCount}")</span>
+            <span class="jw-hud" @ref="_hud"></span>
+            @if (_message is not null)
+            {
+                <span class="jw-status-message">@_message</span>
+            }
+            <MudSpacer />
+            <span class="jw-legend"><i class="jw-lg-beam"></i>@L["梁"] <i class="jw-lg-warn"></i>@L["要確認"] <i class="jw-lg-pillar"></i>@L["柱"] <i class="jw-lg-hole"></i>@L["穴"] <i class="jw-lg-b"></i>B <i class="jw-lg-bg"></i>BG <i class="jw-lg-brace"></i>@L["ブレース"]
+                @if (_scene.Background is not null)
+                {
+                    <i class="jw-lg-drawing"></i>@L["元の図面"]
+                }
+            </span>
+        </div>
         @if (_selected is not null)
         {
             <div class="jw-preview-info">
                 <b>@_selected.Label</b>
-                <span class="jw-sub">@L["長さ"] @((Math.Max(_selected.W, _selected.H) * _scene.Scale).ToString("#,0")) mm</span>
-                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ViewInAr" OnClick="() => OnShow3D.InvokeAsync(_selected.Id)">3D</MudButton>
+                <span class="jw-sub">@L["長さ"] @((_selected.Length > 0 ? _selected.Length : Math.Max(_selected.W, _selected.H) * _scene.Scale).ToString("#,0")) mm</span>
+                @if (_selected.Gongqu != "")
+                {
+                    <span class="jw-sub">@L["工区"] @_selected.Gongqu</span>
+                }
+                @if (OnShow3D.HasDelegate)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.ViewInAr" OnClick="() => OnShow3D.InvokeAsync(_selected.Id)">3D</MudButton>
+                }
                 @if (_selected.Warn)
                 {
                     <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Text">@L["穴なし"]</MudChip>
@@ -68,20 +299,138 @@
 </div>
 
 @code {
-    [Parameter, EditorRequired] public Guid FloorId { get; set; }
+    /// <summary>レイヤー（旧版 JwCanvasControl.Layer に対応。Hole／Brace／Background はブラウザ版で追加したもの）。</summary>
+    public enum PreviewLayer
+    {
+        Beam, Pillar, DownPillar, Cutting, BBG, DownB, BeamCode, BBGText, Fuzhu, Dimension, GongquColor, NeedCheck,
+        Hole, Brace, Background,
+    }
+
+    /// <summary>レイヤーの一覧（メニューの並び順。旧版の部材／文字／補助のグループに合わせる）。</summary>
+    private static readonly (string Group, PreviewLayer Layer, string Name)[] LayerItems =
+    {
+        ("部材", PreviewLayer.Beam, "梁"),
+        ("部材", PreviewLayer.Pillar, "柱"),
+        ("部材", PreviewLayer.DownPillar, "下階柱"),
+        ("部材", PreviewLayer.Cutting, "継手記号"),
+        ("部材", PreviewLayer.Brace, "ブレース"),
+        ("穴・金物", PreviewLayer.Hole, "穴"),
+        ("穴・金物", PreviewLayer.BBG, "B/BG 金物"),
+        ("穴・金物", PreviewLayer.DownB, "B(下のみ柱あり)"),
+        ("文字", PreviewLayer.BeamCode, "梁符号"),
+        ("文字", PreviewLayer.BBGText, "B/BG 番号"),
+        ("補助", PreviewLayer.Fuzhu, "補助線"),
+        ("補助", PreviewLayer.Dimension, "寸法"),
+        ("補助", PreviewLayer.GongquColor, "工区色"),
+        ("補助", PreviewLayer.NeedCheck, "要確認（穴の無い梁）"),
+        ("補助", PreviewLayer.Background, "元の図面（下絵）"),
+    };
+
+    /// <summary>表示モード（旧版 JwCanvasControl.Modes と同じ組み合わせ。標準にだけ、ブラウザ版の穴・ブレースを含める）。</summary>
+    private static readonly (string Mode, PreviewLayer[] Layers)[] Modes =
+    {
+        ("標準", new[] { PreviewLayer.Beam, PreviewLayer.Pillar, PreviewLayer.DownPillar, PreviewLayer.Cutting, PreviewLayer.BBG,
+                         PreviewLayer.BeamCode, PreviewLayer.Dimension, PreviewLayer.NeedCheck, PreviewLayer.Hole, PreviewLayer.Brace }),
+        ("工区", new[] { PreviewLayer.Beam, PreviewLayer.BeamCode, PreviewLayer.GongquColor }),
+        ("金物", new[] { PreviewLayer.Beam, PreviewLayer.Pillar, PreviewLayer.BBG, PreviewLayer.BBGText, PreviewLayer.DownB }),
+        ("寸法", new[] { PreviewLayer.Beam, PreviewLayer.Fuzhu, PreviewLayer.Dimension, PreviewLayer.BeamCode }),
+    };
+    private const string DefaultMode = "標準";
+
+    /// <summary>保存済みの階。</summary>
+    [Parameter] public Guid? FloorId { get; set; }
+    /// <summary>保存前の解析ジョブ（取り込み画面）。元の図面を下絵として重ねて表示する。</summary>
+    [Parameter] public Guid? JobId { get; set; }
+    /// <summary>表示の記憶に使う画面の種類（floor＝階画面、import＝取り込み画面）。</summary>
+    [Parameter] public string ViewKey { get; set; } = "floor";
     /// <summary>梁がクリックされたとき（梁 ID）。</summary>
     [Parameter] public EventCallback<string> OnBeamSelected { get; set; }
     /// <summary>選択中の梁の 3D 表示（梁 ID）。</summary>
     [Parameter] public EventCallback<string> OnShow3D { get; set; }
+    /// <summary>梁の操作で内容が変わったとき（一覧の読み直しに使う）。</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
 
     private FloorSceneData? _scene;
     private ElementReference _svg;
+    private ElementReference _hud;
     private SceneRect? _selected;
-    private bool _showHoles = true;
-    private bool _showLabels = true;
+    private HashSet<PreviewLayer> _layers = DefaultLayers();
+    private string? _mode = DefaultMode;
+    private Guid? _loadedKey;
     private bool _attached;
     private double _hair;
     private double _font;
+    private int _beamCount, _pillarCount, _holeCount, _bbgCount;
+    private List<SceneRect> _needCheck = new();
+    private int _needIndex = -1;
+    private string _query = "";
+    private string _lastQuery = "";
+    private List<SceneRect> _hits = new();
+    private int _hitIndex = -1;
+    private string? _message;
+
+    // 範囲選択（旧版 JwShowBeams.RangeSelect）：囲んだ梁の中心が入る梁を選び、Enter で工区をまとめて設定する
+    private bool _rangeMode;
+    private readonly HashSet<string> _rangeSel = new();
+    private DotNetObjectReference<FloorPreview>? _self;
+
+    private string StorageKey => $"jw.preview.{ViewKey}";
+
+    // 旧版の画面 px 単位の寸法（段の間隔 22px、数字との間隔 3px＋半分の文字高さ 6px、数字 12px）。
+    // 拡大縮小しても同じ px で描くため、CSS 変数 --jw-px（図面座標の 1px）を使う（svgpanzoom.js が設定）。
+    private const double DimPitchPx = 22;
+    private const double DimTextGapPx = 9;
+    private const string DimTextStyle = "font-size: calc(var(--jw-px, 1) * 12px)";
+    private const string DimDotStyle = "r: calc(var(--jw-px, 1) * 2.5px)";
+    private const string DimHotTextStyle = "font-size: calc(var(--jw-px, 1) * 13px)";
+
+    /// <summary>カーソルの下の梁（情報カードと、対応する寸法の強調）。</summary>
+    private SceneRect? _hover;
+    private double _hoverX, _hoverY;
+
+    private void HoverBeam(SceneRect r, MouseEventArgs e)
+    {
+        _hover = r;
+        _hoverX = e.ClientX;
+        _hoverY = e.ClientY;
+    }
+
+    private void ClearHover() => _hover = null;
+
+    /// <summary>梁に対応する寸法（同じ方向で、芯芯の起点・終点が同じもの）。旧版 JwShowBeams.DrawGridDimensions の強調と同じ。</summary>
+    private static bool IsHotDimension(SceneDimension d, SceneRect beam)
+    {
+        if (beam.Kind != "beam" || beam.Dir == "") return false;
+        if (d.Horizontal != (beam.Dir == "h")) return false;
+        var s = Math.Min(beam.Start, beam.End);
+        var e = Math.Max(beam.Start, beam.End);
+        return Math.Abs(Math.Min(d.From, d.To) - s) < 0.5 && Math.Abs(Math.Max(d.From, d.To) - e) < 0.5;
+    }
+
+    /// <summary>画面の px 分だけ平行移動する（CSS の transform）。</summary>
+    private static string PxTransform(double dx, double dy) =>
+        $"transform: translate(calc(var(--jw-px, 1) * {F(dx)}px), calc(var(--jw-px, 1) * {F(dy)}px))";
+
+    /// <summary>B/BG 番号の文字（12pt 相当の 16px）と、向きに応じた 18px のずらし（旧版 DrawInfo）。</summary>
+    private static string LabelStyle(string dir)
+    {
+        var (dx, dy) = dir switch
+        {
+            "up" => (0.0, -18.0),
+            "down" => (0.0, 18.0),
+            "left" => (-18.0, 0.0),
+            "right" => (18.0, 0.0),
+            _ => (0.0, 0.0),
+        };
+        return $"font-size: calc(var(--jw-px, 1) * 16px); {PxTransform(dx, dy)}";
+    }
+
+    private static HashSet<PreviewLayer> DefaultLayers()
+    {
+        var set = new HashSet<PreviewLayer>(Modes[0].Layers);
+        set.Add(PreviewLayer.Background);
+        return set;
+    }
 
     private string ViewBox
     {
@@ -95,15 +444,47 @@
         }
     }
 
+    protected override void OnInitialized() => _self = DotNetObjectReference.Create(this);
+
+    public void Dispose() => _self?.Dispose();
+
     protected override async Task OnParametersSetAsync()
     {
+        // 親の再描画のたびに読み直さない（表示対象が変わったときだけ）
+        var key = JobId ?? FloorId;
+        if (key == _loadedKey) return;
+        _loadedKey = key;
         _attached = false;
-        await Ui.RunAsync(async () => _scene = await Scenes.GetAsync(FloorId));
+        _scene = null;
+        _selected = null;
+        _hover = null;
+        _rangeMode = false;
+        _rangeSel.Clear();
+        _message = null;
+        _needCheck = new();
+        _hits = new();
+        _lastQuery = "";
+        _query = "";
+        if (key is null) return;
+        await LoadSceneAsync();
+    }
+
+    /// <summary>図面（保存済みの階、または解析ジョブ）を読んで、表示の数値を計算し直す。</summary>
+    private async Task LoadSceneAsync()
+    {
+        await Ui.RunAsync(async () => _scene = JobId is { } job ? await Imports.GetJobSceneAsync(job) : await Scenes.GetAsync(FloorId!.Value));
         if (_scene is not null)
         {
             var size = Math.Max(_scene.MaxX - _scene.MinX, _scene.MaxY - _scene.MinY);
             _hair = size / 900;
             _font = size / 110;
+            _beamCount = _scene.Rects.Count(r => r.Kind == "beam");
+            _pillarCount = _scene.Rects.Count(r => r.Kind == "pillar");
+            _holeCount = _scene.Points.Count(p => p.Kind == "hole");
+            _bbgCount = _scene.Points.Count(p => p.Kind is "b" or "bg");
+            _needCheck = _scene.Rects.Where(r => r.Kind == "beam" && r.Warn).OrderBy(r => r.Label, StringComparer.Ordinal).ToList();
+            _selected = _scene.Rects.FirstOrDefault(r => r.Id == _selected?.Id);
+            _hover = null;
         }
     }
 
@@ -112,7 +493,11 @@
         if (_scene is not null && !_attached)
         {
             _attached = true;
-            await JS.InvokeVoidAsync("jwPanZoom.attach", _svg);
+            await JS.InvokeVoidAsync("jwPanZoom.attach", _svg, _hud, _self);
+            // 前回の表示（レイヤーの組み合わせ）を本機から読み直す
+            var saved = await JS.InvokeAsync<string?>("jwViewState.get", StorageKey);
+            if (!string.IsNullOrEmpty(saved)) LoadLayers(saved);
+            StateHasChanged();
         }
     }
 
@@ -123,16 +508,317 @@
         StateHasChanged();
     }
 
-    private async Task Select(SceneRect r)
+    // ───────── 表示モード・レイヤー ─────────
+
+    private async Task SetModeAsync(string mode)
+    {
+        var def = Modes.FirstOrDefault(m => m.Mode == mode);
+        if (def.Layers is null) return;
+        var background = _layers.Contains(PreviewLayer.Background);
+        _layers = new HashSet<PreviewLayer>(def.Layers);
+        if (background) _layers.Add(PreviewLayer.Background);
+        _mode = mode;
+        await SaveLayersAsync();
+    }
+
+    private async Task ToggleLayerAsync(PreviewLayer layer, bool on)
+    {
+        if (on) _layers.Add(layer); else _layers.Remove(layer);
+        _mode = MatchMode();
+        await SaveLayersAsync();
+    }
+
+    /// <summary>下絵を除いたレイヤーが、どの表示モードと同じかを返す（一致しなければ null＝カスタム）。</summary>
+    private string? MatchMode()
+    {
+        var core = _layers.Where(l => l != PreviewLayer.Background).ToHashSet();
+        return Modes.FirstOrDefault(m => m.Layers.ToHashSet().SetEquals(core)).Mode;
+    }
+
+    private void LoadLayers(string saved)
+    {
+        var set = new HashSet<PreviewLayer>();
+        foreach (var name in saved.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            if (Enum.TryParse<PreviewLayer>(name, out var l)) set.Add(l);
+        if (set.Count == 0) return;
+        _layers = set;
+        _mode = MatchMode();
+    }
+
+    private Task SaveLayersAsync() =>
+        JS.InvokeVoidAsync("jwViewState.set", StorageKey, string.Join(",", _layers.OrderBy(l => l))).AsTask();
+
+    /// <summary>レイヤーごとの件数（メニューに表示）。</summary>
+    private int? CountOf(PreviewLayer layer) => _scene is null ? null : layer switch
+    {
+        PreviewLayer.Beam => _scene.Rects.Count(r => r.Kind == "beam"),
+        PreviewLayer.Pillar => _scene.Rects.Count(r => r.Kind == "pillar"),
+        PreviewLayer.DownPillar => _scene.Lines.Count(l => l.Kind == "downpillar") / 2,
+        PreviewLayer.Cutting => _scene.Polygons.Count(p => p.Kind == "cutting"),
+        PreviewLayer.BBG => _scene.Points.Count(p => p.Kind is "b" or "bg"),
+        PreviewLayer.DownB => _scene.Points.Count(p => p.Kind is "downb" or "downbg"),
+        PreviewLayer.BeamCode => _scene.Rects.Count(r => r.Kind == "beam" && !string.IsNullOrEmpty(r.Label)),
+        PreviewLayer.BBGText => _scene.Points.Count(p => p.Label != ""),
+        PreviewLayer.Fuzhu => _scene.Lines.Count(l => l.Kind == "fuzhu"),
+        PreviewLayer.Dimension => _scene.Dimensions.Count,
+        PreviewLayer.GongquColor => _scene.Gongqus.Count,
+        PreviewLayer.NeedCheck => _needCheck.Count,
+        PreviewLayer.Hole => _holeCount,
+        PreviewLayer.Brace => _scene.Lines.Count(l => l.Kind == "brace"),
+        _ => null,
+    };
+
+    /// <summary>梁を描くか：梁の表示中、または要確認の表示中の「穴の無い梁」。</summary>
+    private bool IsBeamVisible(SceneRect r) =>
+        _layers.Contains(PreviewLayer.Beam) || (_layers.Contains(PreviewLayer.NeedCheck) && r.Warn);
+
+    private string BeamClass(SceneRect r) =>
+        "jw-sv-beam"
+        + (_layers.Contains(PreviewLayer.NeedCheck) && r.Warn ? " jw-sv-warn" : "")
+        + (!_layers.Contains(PreviewLayer.Beam) ? " jw-sv-need-only" : "")
+        + (r.Id == _selected?.Id ? " jw-sv-sel" : "")
+        + (_rangeSel.Contains(r.Id) ? " jw-sv-range" : "");
+
+    /// <summary>工区色の表示中は、梁を工区の色で塗る（旧版 GetBeamColor）。</summary>
+    private string BeamStyle(SceneRect r) =>
+        _layers.Contains(PreviewLayer.GongquColor) ? $"fill:{r.Tint};fill-opacity:.75" : "";
+
+    /// <summary>B/BG 番号を置く向き（図面座標。旧版は画面で 18px ずらしていた）。</summary>
+    private (double Dx, double Dy) LabelOffset(string dir)
+    {
+        var s = _hair * 6;
+        return dir switch
+        {
+            "up" => (0, s),
+            "down" => (0, -s),
+            "left" => (-s, 0),
+            "right" => (s, 0),
+            _ => (0, 0),
+        };
+    }
+
+    // ───────── 選択・検索・要確認 ─────────
+
+    /// <summary>梁をクリック：選択し、保存済みの階では梁のプレビューを開く（旧版 NewJwBeamForm「梁閲覧」）。</summary>
+    private async Task SelectAsync(SceneRect r)
     {
         _selected = r;
         await OnBeamSelected.InvokeAsync(r.Id);
+        if (FloorId is { } floorId)
+        {
+            var parameters = new DialogParameters<BeamPreviewDialog>
+            {
+                { x => x.FloorId, floorId },
+                { x => x.BeamId, r.Id },
+            };
+            await Dialogs.ShowAsync<BeamPreviewDialog>(string.Format(L["梁閲覧-{0}"], r.Label), parameters,
+                new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true, CloseButton = true });
+            // 梁の操作で変わった内容（工区の色・梁番号・G 端の穴）を図と一覧に反映する
+            await LoadSceneAsync();
+            await OnChanged.InvokeAsync();
+        }
     }
+
+    /// <summary>梁を選んで、その梁の位置へ移動・拡大する（検索・要確認の移動で使う）。</summary>
+    private async Task FocusBeamAsync(SceneRect r)
+    {
+        _selected = r;
+        if (!_layers.Contains(PreviewLayer.Beam))
+        {
+            _layers.Add(PreviewLayer.Beam);
+            _mode = MatchMode();
+            await SaveLayersAsync();
+        }
+        await JS.InvokeVoidAsync("jwPanZoom.focus", _svg, r.X + r.W / 2, -(r.Y + r.H / 2), Math.Max(r.W, r.H) * 6);
+    }
+
+    private async Task OnSearchKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SearchNextAsync();
+    }
+
+    private async Task SearchNextAsync()
+    {
+        var q = _query.Trim();
+        if (_scene is null || q.Length == 0) return;
+        if (!string.Equals(q, _lastQuery, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastQuery = q;
+            _hits = _scene.Rects.Where(r => r.Kind == "beam" && (r.Label ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(r => string.Equals(r.Label, q, StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(r => r.Label, StringComparer.Ordinal).ToList();
+            _hitIndex = -1;
+        }
+        if (_hits.Count == 0)
+        {
+            _message = $"「{q}」に一致する梁はありません";
+            return;
+        }
+        _hitIndex = (_hitIndex + 1) % _hits.Count;
+        var beam = _hits[_hitIndex];
+        _message = $"{beam.Label}（{_hitIndex + 1}/{_hits.Count}）　Enter で次へ";
+        await FocusBeamAsync(beam);
+    }
+
+    private async Task MoveNeedCheckAsync(int delta)
+    {
+        if (_needCheck.Count == 0) return;
+        _needIndex = ((_needIndex + delta) % _needCheck.Count + _needCheck.Count) % _needCheck.Count;
+        var beam = _needCheck[_needIndex];
+        if (!_layers.Contains(PreviewLayer.NeedCheck))
+        {
+            _layers.Add(PreviewLayer.NeedCheck);
+            _mode = MatchMode();
+            await SaveLayersAsync();
+        }
+        _message = $"要確認 {_needIndex + 1}/{_needCheck.Count}：{beam.Label}（穴なし）";
+        await FocusBeamAsync(beam);
+    }
+
+    // ───────── 範囲選択（旧版 JwShowBeams.RangeSelect.cs / Sub.GongquBatch.cs） ─────────
+
+    /// <summary>範囲選択の案内（旧版 DrawRangeScreen と同じ文言）。</summary>
+    private string RangeHint => _rangeSel.Count > 0
+        ? string.Format(L["範囲選択　選択中 {0} 本　Enter：工区設定　Esc：解除　ドラッグ＋Shift：追加／Ctrl：除外　Shift＋クリック：1 本切替"], _rangeSel.Count)
+        : L["範囲選択　ドラッグで範囲を囲む（梁の中心が入れば選択）　Shift＋クリック：1 本追加　Esc：終了"];
+
+    private async Task ToggleRangeAsync()
+    {
+        if (_rangeMode)
+        {
+            await ExitRangeAsync();
+            return;
+        }
+        _rangeMode = true;
+        _message = null;
+        // 範囲で選ぶ梁が見えるように、梁の表示を入れる（旧版 _rangeButton の CheckedChanged と同じ）
+        if (!_layers.Contains(PreviewLayer.Beam))
+        {
+            _layers.Add(PreviewLayer.Beam);
+            _mode = MatchMode();
+            await SaveLayersAsync();
+        }
+        await JS.InvokeVoidAsync("jwPanZoom.setRange", _svg, true);
+    }
+
+    private async Task ExitRangeAsync()
+    {
+        _rangeMode = false;
+        _rangeSel.Clear();
+        await JS.InvokeVoidAsync("jwPanZoom.setRange", _svg, false);
+    }
+
+    /// <summary>梁をクリック。範囲選択中は選択の切り替え（Shift）だけ。通常は梁の情報を開く。</summary>
+    private async Task OnBeamClickAsync(SceneRect r, MouseEventArgs e)
+    {
+        if (!_rangeMode)
+        {
+            await SelectAsync(r);
+            return;
+        }
+        if (e.ShiftKey) ToggleRangeBeam(r);
+    }
+
+    private void ToggleRangeBeam(SceneRect r)
+    {
+        if (!_rangeSel.Remove(r.Id)) _rangeSel.Add(r.Id);
+        StateHasChanged();
+    }
+
+    /// <summary>図で囲んだ範囲（図面座標、Y 上向き）。梁の中心が入る梁を選ぶ（Ctrl＝外す、Shift＝追加、なし＝置き換え）。</summary>
+    [JSInvokable]
+    public Task RangeDragged(double x0, double y0, double x1, double y1, bool shift, bool ctrl)
+    {
+        if (!_rangeMode || _scene is null) return Task.CompletedTask;
+        var minX = Math.Min(x0, x1);
+        var maxX = Math.Max(x0, x1);
+        var minY = Math.Min(y0, y1);
+        var maxY = Math.Max(y0, y1);
+        var hits = _scene.Rects.Where(r => r.Kind == "beam")
+            .Where(r =>
+            {
+                var cx = r.X + r.W / 2;
+                var cy = r.Y + r.H / 2;
+                return cx >= minX && cx <= maxX && cy >= minY && cy <= maxY;
+            })
+            .Select(r => r.Id).ToList();
+        if (ctrl)
+        {
+            foreach (var id in hits) _rangeSel.Remove(id);
+        }
+        else
+        {
+            if (!shift) _rangeSel.Clear();
+            foreach (var id in hits) _rangeSel.Add(id);
+        }
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Enter で工区を設定、Esc で選択を解除（選択が無ければ範囲選択を終える）。</summary>
+    private async Task OnPreviewKeyAsync(KeyboardEventArgs e)
+    {
+        if (!_rangeMode) return;
+        if (e.Key == "Enter")
+        {
+            await ConfirmRangeAsync();
+        }
+        else if (e.Key == "Escape")
+        {
+            if (_rangeSel.Count > 0) _rangeSel.Clear();
+            else await ExitRangeAsync();
+        }
+    }
+
+    /// <summary>選んだ梁の工区を選び、まとめて保存する（旧版 JwShowBeams の Enter → GongquDialog → ChangeBeamsGongquAsync）。</summary>
+    private async Task ConfirmRangeAsync()
+    {
+        if (_scene is null || _rangeSel.Count == 0 || FloorId is not { } floorId) return;
+        var beams = _scene.Rects.Where(r => r.Kind == "beam" && _rangeSel.Contains(r.Id))
+            .OrderBy(r => r.Label, StringComparer.Ordinal).ToList();
+        // 初期値は選んだ梁で一番多い工区（無ければ A）
+        var initial = beams.Where(b => b.Gongqu != "").GroupBy(b => b.Gongqu)
+            .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? "A";
+
+        var parameters = new DialogParameters<RangeGongquDialog>
+        {
+            { x => x.Count, beams.Count },
+            { x => x.Initial, initial },
+        };
+        var dialog = await Dialogs.ShowAsync<RangeGongquDialog>(L["工区の一括設定"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true, CloseButton = true });
+        var result = await dialog.Result;
+        if (result is null || result.Canceled) return;
+        var gongqu = result.Data as string ?? "";
+
+        var ids = beams.Select(b => b.Id).ToList();
+        GongquBatchResult? done = null;
+        await Ui.RunAsync(async () => done = await Floors.ChangeBeamsGongquAsync(ids, gongqu));
+        if (done is null) return;
+
+        _rangeSel.Clear();
+        await LoadSceneAsync();
+        // 工区の色を表示する（旧版 ShowGongquColor：変更の結果が図で見えるように）
+        if (!_layers.Contains(PreviewLayer.GongquColor) || !_layers.Contains(PreviewLayer.Beam))
+        {
+            _layers.Add(PreviewLayer.GongquColor);
+            _layers.Add(PreviewLayer.Beam);
+            _mode = MatchMode();
+            await SaveLayersAsync();
+        }
+        var name = gongqu == "" ? L["未設定"].Value : $"「{gongqu}」";
+        var msg = string.Format(L["梁 {0} 本の工区を{1}に設定しました。"], done.Updated, name);
+        if (done.Overwritten > 0) msg += string.Format(L["うち {0} 本は別の工区から変更しました。"], done.Overwritten);
+        if (done.Missing > 0) msg += string.Format(L["{0} 本は保存済みのデータが見つからず、設定できませんでした。"], done.Missing);
+        _message = msg;
+        await OnChanged.InvokeAsync();
+    }
+
+    // ───────── 拡大縮小 ─────────
 
     private Task ResetAsync() => JS.InvokeVoidAsync("jwPanZoom.reset", _svg).AsTask();
 
-    private string BeamClass(SceneRect r) =>
-        "jw-sv-beam" + (r.Warn ? " jw-sv-warn" : "") + (r.Id == _selected?.Id ? " jw-sv-sel" : "");
+    private Task ZoomAsync(double factor) => JS.InvokeVoidAsync("jwPanZoom.zoomBy", _svg, factor).AsTask();
 
     private static string F(double v) => v.ToString("0.####", CultureInfo.InvariantCulture);
 }

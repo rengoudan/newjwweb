@@ -795,6 +795,66 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.ToTable("MaterialCategories", (string)null);
                 });
 
+            modelBuilder.Entity("Jw.Domain.Projects.DrawingStyle", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("BeamColor")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("Created")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("CuttingColor")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CuttingMethod")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DownPillarColor")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Fingerprint")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime>("LastUsed")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("LianjieColor")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LianjieMethod")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PillarColor")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PillarMethod")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.Property<int>("Uses")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("LastUsed");
+
+                    b.ToTable("DrawingStyles", (string)null);
+                });
+
             modelBuilder.Entity("Jw.Domain.Projects.Floor", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1499,6 +1559,9 @@ namespace Jw.Infrastructure.Persistence.Migrations
 
                     b.Property<double>("Height")
                         .HasColumnType("float");
+
+                    b.Property<bool>("IsDownPillar")
+                        .HasColumnType("bit");
 
                     b.Property<bool>("IsLianjie")
                         .HasColumnType("bit");

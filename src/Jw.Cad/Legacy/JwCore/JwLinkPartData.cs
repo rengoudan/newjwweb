@@ -22,6 +22,9 @@ namespace JwCore
 
         public bool IsNoBeam { get; set; }
 
+        /// <summary>下階柱の B 金物（下のみ柱あり）。旧版 JwLinkPart.IsDownPillar。</summary>
+        public bool IsDownPillar { get; set; }
+
         public string JwProjectSubDataId { get; set; }
 
         public JwProjectSubData JwProjectSubData { get; set; } = null!;

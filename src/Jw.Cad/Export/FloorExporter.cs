@@ -7,6 +7,13 @@ namespace Jw.Cad.Export;
 /// <summary>出力ファイル（ファイル名と内容）。</summary>
 public sealed record ExportFile(string FileName, byte[] Content);
 
+/// <summary>梁 1 本の出力の種類（旧版 NewJwBeamForm の JW 図・CSV）。</summary>
+public enum BeamExportKind
+{
+    Jw,
+    Csv,
+}
+
 public enum FloorExportKind
 {
     /// <summary>梁 JW 図（梁番号ごとに 1 ファイル）。</summary>
@@ -50,6 +57,36 @@ public static class FloorExporter
         {
             var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId);
             return beam is { HasCsv: true } ? beam.ToProcessCsv() : null;
+        }
+    }
+
+    /// <summary>梁 1 本の出力（旧版 NewJwBeamForm の「JW 図」「CSV」ボタン）。梁が無ければ null。</summary>
+    public static ExportFile? ExportBeam(JwProjectSubData floor, string beamId, BeamExportKind kind, ExportSettings settings, ParseSettings? parseSettings = null)
+    {
+        lock (JwwNative.Sync)
+        {
+            var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId);
+            if (beam is null) return null;
+            switch (kind)
+            {
+                case BeamExportKind.Jw:
+                {
+                    // 旧版：梁の単体図（DrawToJwwwSingle）を、階と同じ縮尺のテンプレートで書き出す
+                    var datas = beam.DrawToJwwwSingle();
+                    if (datas.Count == 0) throw new InvalidOperationException("梁の図がありません。");
+                    return WriteJww(floor, $"{beam.BeamCode}.jww", datas);
+                }
+                case BeamExportKind.Csv:
+                {
+                    // 旧版 ExportCsv：加工機用の CSV（Shift-JIS）。階名・連番 1 は梁画面と同じ
+                    if (!beam.HasCsv) throw new InvalidOperationException("CSV に出力しない梁です（CSV 出力を有効にしてください）。");
+                    var csv = beam.ToProcessCsv(floor.FloorName ?? "", "", 1);
+                    if (string.IsNullOrEmpty(csv)) throw new InvalidOperationException("CSV に出力する内容がありません。");
+                    return new ExportFile($"{beam.BeamCode}-3015-2.csv", ShiftJis.GetBytes(csv));
+                }
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(kind));
+            }
         }
     }
 

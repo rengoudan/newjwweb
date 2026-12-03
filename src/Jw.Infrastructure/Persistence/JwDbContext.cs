@@ -25,6 +25,7 @@ public class JwDbContext(DbContextOptions<JwDbContext> options)
     public DbSet<Floor> Floors => Set<Floor>();
     public DbSet<Jw.Domain.Files.StoredFile> StoredFiles => Set<Jw.Domain.Files.StoredFile>();
     public DbSet<Jw.Domain.Common.SystemSetting> SystemSettings => Set<Jw.Domain.Common.SystemSetting>();
+    public DbSet<Jw.Domain.Projects.DrawingStyle> DrawingStyles => Set<Jw.Domain.Projects.DrawingStyle>();
     public DbSet<JwCore.JwBeamData> FloorBeams => Set<JwCore.JwBeamData>();
     public DbSet<JwCore.JwHoleData> FloorHoles => Set<JwCore.JwHoleData>();
     public DbSet<JwCore.JwBeamVerticalData> FloorBeamVerticals => Set<JwCore.JwBeamVerticalData>();
@@ -185,6 +186,14 @@ public class JwDbContext(DbContextOptions<JwDbContext> options)
             e.Property(s => s.Key).HasMaxLength(100).IsRequired();
             e.Property(s => s.Value).HasMaxLength(2000);
             e.HasIndex(s => s.Key).IsUnique().HasFilter("[IsDeleted] = 0");
+        });
+
+        b.Entity<Jw.Domain.Projects.DrawingStyle>(e =>
+        {
+            e.ToTable("DrawingStyles");
+            e.Property(s => s.Source).HasMaxLength(260);
+            e.HasIndex(s => s.CustomerId);
+            e.HasIndex(s => s.LastUsed);
         });
 
         MapParseResults(b);

@@ -1,0 +1,43 @@
+@using Jw.Application.Budgets
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                @L["梁の材料を選んで予算を作成します。選んだ材料の単価で、解析した全階の梁の長さ（m）を集計します。"]
+            </MudText>
+            @if (Materials.Count == 0)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">@L["基礎データに梁の材料がありません。材料を登録してから作成すると、梁の金額が入ります。"]</MudAlert>
+            }
+            <MudSelect T="Guid?" @bind-Value="_selected" Label="@L["梁の材料"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                       Clearable="true" AnchorOrigin="Origin.BottomCenter">
+                @foreach (var m in Materials)
+                {
+                    <MudSelectItem T="Guid?" Value="m.Id">@m.Name</MudSelectItem>
+                }
+            </MudSelect>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Cancel()">@L["キャンセル"]</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Ok">@L["予算を作成"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    /// <summary>選べる梁の材料。</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<BeamMaterialOption> Materials { get; set; } = [];
+    /// <summary>初期選択（梁の分類の既定材料）。</summary>
+    [Parameter] public Guid? DefaultId { get; set; }
+
+    private Guid? _selected;
+
+    protected override void OnParametersSet()
+    {
+        _selected ??= DefaultId;
+    }
+
+    private void Ok() => MudDialog.Close(DialogResult.Ok(_selected));
+}

@@ -26,7 +26,10 @@ public sealed record ParseOptions
     public LianjieCompentType BraceComponent { get; init; } = LianjieCompentType.BR8;
 
     // ---- 每次导入时指定 ----
+    /// <summary>K 柱の型。InferKPillarType が true のときは図面から判定し、この値は使わない（判定できない図面のみ既定値として使う）。</summary>
     public KPillarType KPillarType { get; init; } = KPillarType.A900;
+    /// <summary>K 柱の型を図面の K 柱間隔から判定する（自動解析で使用）。</summary>
+    public bool InferKPillarType { get; init; }
     /// <summary>追加の穴の線色。</summary>
     public int ExtraHoleColor { get; init; } = -1;
     /// <summary>穴あけ方式：最少打孔。</summary>
@@ -52,6 +55,7 @@ public sealed record ParseOptions
         PillarDrawingMethod = PillarRecognition,
         SpliteDrawingMethod = SplitRecognition,
         Ktype = KPillarType,
+        InferKPillarType = InferKPillarType,
         EWaiKongColor = JwColor.Of(ExtraHoleColor),
         LjCompentType = BraceComponent,
         MinimalStrategy = MinimalStrategy,

@@ -1,11 +1,12 @@
+@using Jw.Cad.Parsing
 @using Jw.Application.Customers
 @using Jw.Application.Floors
 @using Jw.Domain.Common
-@using JwCore
 @using Microsoft.AspNetCore.Components.Forms
 @implements IDisposable
 @inject FloorImportService Service
 @inject UiRunner Ui
+@inject IDialogService Dialogs
 
 <MudDialog>
     <DialogContent>
@@ -19,59 +20,23 @@
         }
         else if (_job is null)
         {
-            @* ① ファイル選択と取り込み設定 *@
+            @* ① 図面ファイルを選ぶだけ。選ぶと解析を始める（旧版と同じく、解析設定は指定しない） *@
             <MudStack Spacing="3">
                 <div class="jw-upload">
-                    <MudFileUpload T="IBrowserFile" FilesChanged="OnFileAsync" Accept=".jww" Disabled="_uploading">
+                    <MudFileUpload T="IBrowserFile" FilesChanged="OnFileAsync" Accept=".jww" Disabled="_busy">
                         <CustomContent>
                             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.UploadFile"
-                                       OnClick="@context.OpenFilePickerAsync" Disabled="_uploading">@L["図面ファイル（.jww）を選択"]</MudButton>
+                                       OnClick="@context.OpenFilePickerAsync" Disabled="_busy">@L["図面ファイル（.jww）を選択"]</MudButton>
                         </CustomContent>
                     </MudFileUpload>
-                    @if (_uploading)
+                    @if (_busy)
                     {
                         <MudProgressCircular Size="Size.Small" Indeterminate="true" />
                     }
-                    else if (_file is not null)
-                    {
-                        <span class="jw-upload-file"><MudIcon Icon="@Icons.Material.Outlined.Description" Size="Size.Small" /> @_file.FileName <span class="jw-sub">（@((_file.Size / 1024.0).ToString("#,0")) KB）</span></span>
-                    }
                 </div>
-
-                <MudGrid Spacing="2">
-                    <MudItem xs="12" sm="6">
-                        <MudTextField @bind-Value="_input.FloorName" Label="@L["階名"]" Required="true" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                      HelperText="@(_ctx.ExistingFloors.Count > 0 ? L["取り込み済み："] + string.Join("・", _ctx.ExistingFloors) : null)" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudSelect T="KPillarType" @bind-Value="_input.KPillarType" Label="@L["K 柱種別"]" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            <MudSelectItem T="KPillarType" Value="KPillarType.A900">900</MudSelectItem>
-                            <MudSelectItem T="KPillarType" Value="KPillarType.A910">910</MudSelectItem>
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <PenSelect Kind="PenSelect.PenKind.Color" @bind-Value="_input.ExtraHoleColor" Label="@L["追加の穴の線色"]" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6">
-                        <MudNumericField T="double" @bind-Value="_input.BeamScopeOffset" Label="@L["梁の識別範囲の補正"]" Min="-100" Max="100"
-                                         Variant="Variant.Outlined" Margin="Margin.Dense" />
-                    </MudItem>
-                    <MudItem xs="12">
-                        <MudSelect T="Guid?" @bind-Value="_input.BeamMaterialId" Label="@L["梁の材料（予算の自動作成に使用）"]" Variant="Variant.Outlined"
-                                   Margin="Margin.Dense" Clearable="true" AnchorOrigin="Origin.BottomCenter"
-                                   HelperText="@(_ctx.BeamMaterials.Count == 0 ? L["基礎データに梁の材料がありません。"].Value : null)">
-                            @foreach (var m in _ctx.BeamMaterials)
-                            {
-                                <MudSelectItem T="Guid?" Value="m.Id">@m.Name</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12">
-                        <MudSwitch T="bool" @bind-Value="_input.MinimalStrategy" Color="Color.Primary" Label="@L["穴あけ方式：最少打孔"]" />
-                        <MudSwitch T="bool" @bind-Value="_input.ExcludeDegenerateRectangles" Color="Color.Primary"
-                                   Label="@L["面積 0 の候補矩形を除外する（推奨）"]" />
-                    </MudItem>
-                </MudGrid>
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    @L["図面を選ぶと、線色や K 柱の種類などの解析設定は図面から自動で決めて解析します。解析が終わったら階名を決めて保存します。"]
+                </MudText>
 
                 <MudExpansionPanels Elevation="0" Outlined="true" Dense="true">
                     <MudExpansionPanel Text="@string.Format(L["顧客「{0}」の解析設定"], _ctx.CustomerName)">
@@ -85,7 +50,7 @@
         {
             @* ② 解析の進行と結果 *@
             <div class="jw-parse-head">
-                <b>@_job.FileName</b> <span class="jw-sub">→ @_job.FloorName</span>
+                <b>@_job.FileName</b> <span class="jw-sub">→ @_floorName</span>
                 <MudSpacer />
                 <JobStatusChip Status="_job.Status" />
             </div>
@@ -109,6 +74,28 @@
                 }
             </div>
 
+            @* 自動解析の過程：推定・試行の経過と、採用した解析設定 *@
+            @if (_job.AutoParse && _job.Status is ParseJobStatus.Queued or ParseJobStatus.Running)
+            {
+                <AutoParseLive Job="_job" />
+            }
+            @if (_job.AutoParse || _job.Log.Count > 0)
+            {
+                @if (_job.AutoSummary is { } autoSummary)
+                {
+                    <MudAlert Severity="@(_job.AutoWarn ? Severity.Warning : Severity.Success)" Dense="true" Class="mt-2">@autoSummary</MudAlert>
+                }
+                @if (_job.Log.Count > 0)
+                {
+                    <div class="jw-parse-log mt-2">
+                        @foreach (var line in _job.Log)
+                        {
+                            <div>@line</div>
+                        }
+                    </div>
+                }
+            }
+
             @if (_job.Status == ParseJobStatus.Failed)
             {
                 <MudAlert Severity="Severity.Error" Class="mt-3">@_job.Error</MudAlert>
@@ -122,6 +109,10 @@
                     <div class="jw-stat"><span>B / BG</span><b>@r.Floor.BCount / @r.Floor.BGCount</b></div>
                     <div class="jw-stat"><span>@L["ブレース"]</span><b>@r.Lianjies.Count</b></div>
                 </div>
+                @* 解析結果を元の図面に重ねて表示し、保存前に使用者が目で確認できるようにする *@
+                <div class="jw-import-preview">
+                    <FloorPreview JobId="_job.Id" ViewKey="import" />
+                </div>
                 @foreach (var w in r.Warnings)
                 {
                     <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@w</MudAlert>
@@ -133,8 +124,10 @@
                     </MudAlert>
                 }
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-3">
-                    @string.Format(L["解析時間 {0} 秒。内容を確認して「保存」を押すと階として登録されます。"], (r.ElapsedMs / 1000.0).ToString("0.0"))
+                    @string.Format(L["解析時間 {0} 秒。内容を確認し、階名を決めて「保存」を押すと階として登録されます。"], (r.ElapsedMs / 1000.0).ToString("0.0"))
                 </MudText>
+                <MudTextField @bind-Value="_floorName" Label="@L["階名"]" Required="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2"
+                              HelperText="@(_ctx!.ExistingFloors.Count > 0 ? L["取り込み済み："] + string.Join("・", _ctx.ExistingFloors) : null)" />
             }
         }
     </DialogContent>
@@ -142,20 +135,21 @@
         @if (_job is null)
         {
             <MudButton OnClick="() => MudDialog.Cancel()">@L["キャンセル"]</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
-                       Disabled="@(_file is null || _ctx?.BlockedReason is not null || string.IsNullOrWhiteSpace(_input.FloorName) || _busy)"
-                       OnClick="StartAsync">@L["解析を開始"]</MudButton>
         }
         else if (_job.Status is ParseJobStatus.Succeeded)
         {
             <MudButton OnClick="Discard">@L["破棄"]</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="Retry">@L["設定を変えて再解析"]</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="_busy" OnClick="SaveAsync">@L["保存"]</MudButton>
+            @if (_job.Trials is not null)
+            {
+                <MudButton Variant="Variant.Outlined" OnClick="OpenTrialsAsync">@L["試行結果"]</MudButton>
+            }
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+                       Disabled="@(_busy || string.IsNullOrWhiteSpace(_floorName))" OnClick="SaveAsync">@L["保存"]</MudButton>
         }
         else if (_job.Status is ParseJobStatus.Failed)
         {
             <MudButton OnClick="Discard">@L["閉じる"]</MudButton>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Retry">@L["設定を変えて再解析"]</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Retry">@L["もう一度解析"]</MudButton>
         }
         else
         {
@@ -169,60 +163,112 @@
     [Parameter] public Guid ProjectId { get; set; }
 
     private ImportContext? _ctx;
-    private ImportInput _input = new();
     private UploadedFile? _file;
     private ParseJob? _job;
-    private bool _uploading;
+    /// <summary>保存する階名（解析が終わってから使用者が決める。初期値は次の空いている階名）。</summary>
+    private string _floorName = "";
     private bool _busy;
+    private bool _widened;
 
     protected override async Task OnInitializedAsync()
     {
         var ok = await Ui.RunAsync(async () => _ctx = await Service.PrepareAsync(ProjectId));
         if (!ok) { MudDialog.Cancel(); return; }
-        _input = new ImportInput { ProjectId = ProjectId, FloorName = _ctx!.SuggestedFloorName, BeamMaterialId = _ctx.DefaultBeamMaterialId };
     }
 
+    /// <summary>図面を選んだら、そのまま解析を始める。</summary>
     private async Task OnFileAsync(IBrowserFile file)
     {
-        _uploading = true;
+        _busy = true;
         StateHasChanged();
-        await Ui.RunAsync(async () =>
+        UploadedFile? uploaded = null;
+        var ok = await Ui.RunAsync(async () =>
         {
             await using var stream = file.OpenReadStream(FloorImportService.MaxFileSize);
-            _file = await Service.UploadAsync(stream, file.Name);
+            uploaded = await Service.UploadAsync(stream, file.Name);
         });
-        _uploading = false;
+        _busy = false;
+        if (ok && uploaded is not null)
+        {
+            _file = uploaded;
+            await StartAsync();
+        }
+        StateHasChanged();
     }
 
+    /// <summary>解析を開始する（同じ図面なら何度でもやり直せる）。</summary>
     private async Task StartAsync()
     {
+        if (_file is null || _ctx is null || _ctx.BlockedReason is not null) return;
         _busy = true;
-        _input.FileId = _file!.Id;
+        var floorName = _ctx.SuggestedFloorName;
+        var input = new ImportInput { ProjectId = ProjectId, FileId = _file.Id, FloorName = floorName };
         Guid id = default;
-        if (await Ui.RunAsync(async () => id = await Service.StartAsync(_input)))
+        if (await Ui.RunAsync(async () => id = await Service.StartAsync(input)))
         {
             _job = Service.GetJob(id);
             _job.Changed += OnJobChanged;
+            _floorName = floorName;
         }
         _busy = false;
     }
 
-    private void OnJobChanged() => InvokeAsync(StateHasChanged);
+    private void OnJobChanged() => InvokeAsync(async () =>
+    {
+        // 解析が終わったらプレビューを見やすいようにダイアログを広げる
+        if (_job?.Status == ParseJobStatus.Succeeded && !_widened)
+        {
+            _widened = true;
+            await MudDialog.SetOptionsAsync(MudDialog.Options with { MaxWidth = MaxWidth.ExtraLarge, FullWidth = true });
+        }
+        StateHasChanged();
+    });
 
     private async Task SaveAsync()
     {
         _busy = true;
         Guid floorId = default;
-        var ok = await Ui.RunAsync(async () => floorId = await Service.SaveAsync(_job!.Id), L["階を登録しました。"]);
+        var name = _floorName;
+        var ok = await Ui.RunAsync(async () => floorId = await Service.SaveAsync(_job!.Id, name), L["階を登録しました。"]);
         _busy = false;
         if (ok) { Detach(); MudDialog.Close(DialogResult.Ok(floorId)); }
     }
 
-    private void Retry()
+    /// <summary>試行結果：別の候補を選んだら、その設定で解析し直す（画面は解析し直した結果に切り替える）。</summary>
+    private async Task OpenTrialsAsync()
+    {
+        if (_job?.Trials is not { } trials || _job.Chosen is not { } adopted) return;
+        var parameters = new DialogParameters<TrialResultsDialog>
+        {
+            { x => x.Trials, trials },
+            { x => x.Adopted, adopted },
+        };
+        var dialog = await Dialogs.ShowAsync<TrialResultsDialog>(L["試行結果"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        var result = await dialog.Result;
+        if (result is not { Canceled: false, Data: TrialSettings picked }) return;
+
+        Guid id = default;
+        var old = _job;
+        if (!await Ui.RunAsync(async () => id = await Service.ReparseAsync(old!.Id, picked))) return;
+        Detach();
+        _job = Service.GetJob(id);
+        _job.Changed += OnJobChanged;
+        StateHasChanged();
+    }
+
+    /// <summary>解析が失敗したとき、同じ図面でもう一度解析する。</summary>
+    private async Task Retry()
     {
         if (_job is not null) Service.Discard(_job.Id);
         Detach();
         _job = null;
+        if (_widened)
+        {
+            _widened = false;
+            await MudDialog.SetOptionsAsync(MudDialog.Options with { MaxWidth = MaxWidth.Medium });
+        }
+        await StartAsync();
     }
 
     private void Discard()

@@ -3,6 +3,8 @@
 @inject CustomerParseSettingService Service
 @inject UiRunner Ui
 @inject ICurrentUser CurrentUser
+@inject IDialogService Dialogs
+@inject ISnackbar Snackbar
 
 <MudDialog>
     <DialogContent>
@@ -67,6 +69,9 @@
         }
     </DialogContent>
     <DialogActions>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.Palette" Disabled="_model is null" OnClick="ColorPreviewAsync"
+                   title="@L["図面の線・ソリッド・文字を線色ごとに数え、いま選んでいる色にデータがあるかを確認します（設定は変わりません）"]">@L["色分布を確認"]</MudButton>
+        <MudSpacer />
         <MudButton OnClick="() => MudDialog.Cancel()">@(ReadOnly ? L["閉じる"] : L["キャンセル"])</MudButton>
         @if (!ReadOnly)
         {
@@ -87,6 +92,42 @@
     {
         var ok = await Ui.RunAsync(async () => _model = await Service.GetAsync(CustomerId));
         if (!ok) MudDialog.Cancel();
+    }
+
+    /// <summary>色分布画面での表示名と、解析設定の線色項目の対応。</summary>
+    private (string Name, Func<int> Get, Action<int> Set)[] ColorItems() =>
+    [
+        (L["梁輪郭線"], () => _model!.BeamColor, v => _model!.BeamColor = v),
+        (L["注釈（梁符号）"], () => _model!.BeamTextColor, v => _model!.BeamTextColor = v),
+        (L["柱"], () => _model!.PillarColor, v => _model!.PillarColor = v),
+        (L["継手記号"], () => _model!.SplitColor, v => _model!.SplitColor = v),
+        (L["下階柱記号"], () => _model!.DownPillarColor, v => _model!.DownPillarColor = v),
+        (L["ブレース"], () => _model!.BraceColor, v => _model!.BraceColor = v),
+    ];
+
+    /// <summary>色分布の確認。いま画面で選んでいる値（未保存でも）で照合し、割り当てた色は画面の選択にだけ反映する（保存はしない）。</summary>
+    private async Task ColorPreviewAsync()
+    {
+        var items = ColorItems();
+        var parameters = new DialogParameters<ColorPreviewDialog>
+        {
+            { x => x.Assignments, items.Select(i => new ColorAssignment(i.Name, i.Get())).ToList() },
+            { x => x.AllowAssign, !ReadOnly },
+        };
+        var dialog = await Dialogs.ShowAsync<ColorPreviewDialog>(L["色分布の確認"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.ExtraLarge, FullWidth = true, BackdropClick = false });
+        var result = await dialog.Result;
+        if (result is not { Canceled: false, Data: List<ColorAssignment> changes } || changes.Count == 0) return;
+
+        var map = items.ToDictionary(i => i.Name);
+        var n = 0;
+        foreach (var ch in changes)
+        {
+            if (!map.TryGetValue(ch.Setting, out var item)) continue;
+            item.Set(ch.Color);
+            n++;
+        }
+        if (n > 0) Snackbar.Add(string.Format(L["{0} 件の色を反映しました。「保存」を押すと確定します。"], n), Severity.Info);
     }
 
     private async Task SaveAsync()

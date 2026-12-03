@@ -199,8 +199,22 @@ else
                 yesText: L["再作成する"], cancelText: L["キャンセル"]);
             if (ok != true) return;
         }
+        // 梁の材料は予算作成時に選ぶ（取り込み時には決めない）
+        BeamMaterialChoices? choices = null;
+        if (!await Ui.RunAsync(async () => choices = await Budgets.GetBeamMaterialChoicesAsync())) return;
+        var parameters = new DialogParameters<GenerateBudgetDialog>
+        {
+            { x => x.Materials, choices!.Materials },
+            { x => x.DefaultId, choices.DefaultId },
+        };
+        var dialog = await Dialogs.ShowAsync<GenerateBudgetDialog>(L["予算を作成"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        var result = await dialog.Result;
+        if (result is null || result.Canceled) return;
+        var beamMaterialId = result.Data as Guid?;
+
         Guid id = default;
-        if (await Ui.RunAsync(async () => id = await Budgets.GenerateAsync(Id), L["予算を作成しました。"]))
+        if (await Ui.RunAsync(async () => id = await Budgets.GenerateAsync(Id, beamMaterialId), L["予算を作成しました。"]))
             Nav.NavigateTo($"/budgets/{id}");
     }
 

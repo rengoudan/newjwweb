@@ -207,6 +207,48 @@ public sealed class ExportService(IAppDbContextFactory dbFactory, ICurrentUser c
         }
     }
 
+    /// <summary>梁 1 本の JW 図・CSV を出す（旧版 NewJwBeamForm の出力ボタン）。</summary>
+    public async Task<ExportedFile> ExportBeamAsync(Guid floorId, string beamId, BeamExportKind kind, CancellationToken ct = default)
+    {
+        currentUser.Require(Permissions.Projects.Export);
+        await using var db = await dbFactory.CreateAsync(ct);
+        var f = await db.Floors.AsNoTracking().FirstOrDefaultAsync(x => x.Id == floorId, ct) ?? throw new NotFoundException("階");
+        var settings = await LoadSettingsAsync(db, ct);
+        var data = await LoadFloorDataAsync(db, f, ct);
+        ExportFile? file;
+        try
+        {
+            file = FloorExporter.ExportBeam(data, beamId, kind, settings, ParseSettingsOf(f));
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new AppException(ex.Message);
+        }
+        if (file is null) throw new NotFoundException("梁");
+        var type = kind == BeamExportKind.Csv ? "text/csv" : "application/octet-stream";
+        return new ExportedFile(file.FileName, type, file.Content);
+    }
+
+    /// <summary>
+    /// 梁 1 本の単体図と情報（旧版 NewJwBeamForm「梁閲覧」）。図の作成に失敗したら例外にする（画面に出す）。
+    /// </summary>
+    public async Task<BeamPreviewDrawing?> GetBeamPreviewAsync(Guid floorId, string beamId, CancellationToken ct = default)
+    {
+        currentUser.Require(Permissions.Projects.View);
+        await using var db = await dbFactory.CreateAsync(ct);
+        var f = await db.Floors.AsNoTracking().FirstOrDefaultAsync(x => x.Id == floorId, ct) ?? throw new NotFoundException("階");
+        var settings = await LoadSettingsAsync(db, ct);
+        var data = await LoadFloorDataAsync(db, f, ct);
+        try
+        {
+            return BeamPreviewBuilder.Build(data, beamId, settings, ParseSettingsOf(f));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new AppException("梁の図の作成に失敗しました: " + ex.Message);
+        }
+    }
+
     /// <summary>その階を取り込んだときの解析設定（旧版は「最後に解析したときの設定」が残った静的変数を使っていた）。</summary>
     private static ParseSettings? ParseSettingsOf(Floor f) =>
         string.IsNullOrEmpty(f.ParseOptionsJson) ? null : JsonSerializer.Deserialize<ParseOptions>(f.ParseOptionsJson)?.ToSettings();

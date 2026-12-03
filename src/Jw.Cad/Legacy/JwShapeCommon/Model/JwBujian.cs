@@ -58,6 +58,7 @@ namespace JwShapeCommon
             data.BeamId = BeamId;
             data.BujianName= BujianName;
             data.IsNoBeam = IsNoBeam;
+            data.IsDownPillar = IsDownPillar;
             data.Location=BjCenterPoint.ToPoint();
             return data;
         }

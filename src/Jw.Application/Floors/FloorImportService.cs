@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using System.ComponentModel.DataAnnotations;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -23,34 +24,25 @@ public sealed record UploadedFile(Guid Id, string FileName, long Size);
 /// <summary>取り込み画面の初期表示に必要な情報。</summary>
 public sealed record ImportContext(
     Guid ProjectId, string ProjectName, string? CustomerName, Guid? CustomerId,
-    string? BlockedReason, ParseSettingInput? CustomerSettings, IReadOnlyList<string> ExistingFloors, string SuggestedFloorName,
-    IReadOnlyList<BeamMaterialOption> BeamMaterials, Guid? DefaultBeamMaterialId);
+    string? BlockedReason, ParseSettingInput? CustomerSettings, IReadOnlyList<string> ExistingFloors, string SuggestedFloorName);
 
-public sealed record BeamMaterialOption(Guid Id, string Name);
-
-/// <summary>取り込みごとに指定する項目（旧版の設定画面で取り込み時に入力していたもの）。</summary>
+/// <summary>
+/// 取り込みの指定。旧版（WinForms）と同じく、使用者が指定するのは図面と階名だけ。
+/// 解析設定（線色・K 柱種別など）は顧客の解析設定と自動解析が決める。
+/// </summary>
 public sealed class ImportInput
 {
     public Guid ProjectId { get; set; }
     public Guid FileId { get; set; }
 
-    [Required(ErrorMessage = "階名を入力してください。")]
+    /// <summary>階名の初期値（解析が終わってから画面で変更できる）。</summary>
     [StringLength(100)]
     public string FloorName { get; set; } = "";
 
-    /// <summary>K 柱種別（900 / 910）。</summary>
-    public KPillarType KPillarType { get; set; } = KPillarType.A900;
-    /// <summary>穴あけ方式：最少打孔。</summary>
-    public bool MinimalStrategy { get; set; }
-    /// <summary>追加の穴の線色（-1 = なし）。</summary>
-    public int ExtraHoleColor { get; set; } = -1;
-    /// <summary>梁の識別範囲の補正（-100～100）。</summary>
-    [Range(-100, 100)]
-    public double BeamScopeOffset { get; set; }
-    /// <summary>面積 0 の候補矩形を除外する（推奨）。</summary>
-    public bool ExcludeDegenerateRectangles { get; set; } = true;
-    /// <summary>梁の材料（旧版「モジュール」）。予算の自動作成で梁の単価に使う。</summary>
+    /// <summary>梁の材料（旧版「モジュール」）。省略時は未設定（予算の作成時に決める）。</summary>
     public Guid? BeamMaterialId { get; set; }
+    /// <summary>面積 0 の候補矩形を除外する（既定）。</summary>
+    public bool ExcludeDegenerateRectangles { get; set; } = true;
 }
 
 /// <summary>
@@ -59,7 +51,7 @@ public sealed class ImportInput
 /// </summary>
 public sealed class FloorImportService(
     IAppDbContextFactory dbFactory, ICurrentUser currentUser, IFileStore files, IParseJobs jobs,
-    IAuditLogger audit, TimeProvider clock)
+    IAuditLogger audit, TimeProvider clock, Microsoft.Extensions.Logging.ILogger<FloorImportService> logger)
 {
     public const long MaxFileSize = 50L * 1024 * 1024;
 
@@ -121,12 +113,7 @@ public sealed class FloorImportService(
                       ?? (settings is null ? $"顧客「{p.Customer!.CompanyName}」の解析設定がありません。顧客画面で解析設定を登録してください。" : null);
 
         var suggested = Enumerable.Range(1, 200).Select(i => $"{i}階").First(n => !floors.Contains(n));
-        var beamMaterials = await db.Materials.AsNoTracking().Where(m => m.Kind == MaterialKind.Beam)
-            .OrderBy(m => m.Name).ThenBy(m => m.Spec).Select(m => new BeamMaterialOption(m.Id, m.Name + (m.Spec != null ? " " + m.Spec : ""))).ToListAsync(ct);
-        var defaultBeam = await db.MaterialCategories.AsNoTracking().Where(c => c.Kind == MaterialKind.Beam && c.DefaultMaterialId != null)
-            .Select(c => c.DefaultMaterialId).FirstOrDefaultAsync(ct);
-        return new ImportContext(p.Id, p.Name, p.Customer?.CompanyName, p.CustomerId, blocked, settings, floors, suggested,
-            beamMaterials, defaultBeam ?? beamMaterials.FirstOrDefault()?.Id);
+        return new ImportContext(p.Id, p.Name, p.Customer?.CompanyName, p.CustomerId, blocked, settings, floors, suggested);
     }
 
     /// <summary>解析ジョブを開始してジョブ ID を返す。</summary>
@@ -141,7 +128,9 @@ public sealed class FloorImportService(
         await using var db = await dbFactory.CreateAsync(ct);
         var file = await db.StoredFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == input.FileId, ct)
                    ?? throw new NotFoundException("図面ファイル");
+        var styles = await LoadStylesAsync(db, ct);
 
+        // 解析設定は顧客の解析設定から。K 柱種別・線色などは自動解析が図面から決める（手動の指定は持たない）。
         var s = ctx.CustomerSettings!;
         var options = new ParseOptions
         {
@@ -150,8 +139,7 @@ public sealed class FloorImportService(
             SplitColor = s.SplitColor, SplitPenStyle = s.SplitPenStyle, SplitRecognition = (PillarDrawingMethod)s.SplitRecognition,
             NearSplitMax = s.NearSplitMax, DownPillarColor = s.DownPillarColor, BraceColor = s.BraceColor,
             BraceOrigin = (LianjieParsingMethod)s.BraceOrigin, BraceComponent = (LianjieCompentType)s.BraceComponent,
-            KPillarType = input.KPillarType, MinimalStrategy = input.MinimalStrategy, ExtraHoleColor = input.ExtraHoleColor,
-            BeamScopeOffset = input.BeamScopeOffset, ExcludeDegenerateRectangles = input.ExcludeDegenerateRectangles,
+            ExcludeDegenerateRectangles = input.ExcludeDegenerateRectangles,
         };
 
         var job = new ParseJob
@@ -159,6 +147,9 @@ public sealed class FloorImportService(
             Id = Guid.NewGuid(), ProjectId = ctx.ProjectId, FloorName = floorName, FileId = file.Id, FileName = file.FileName,
             FilePath = files.GetFullPath(file.StorageKey), Options = options, BeamMaterialId = input.BeamMaterialId,
             OwnerUserId = currentUser.Id, OwnerUserName = currentUser.UserName,
+            AutoParse = true,
+            StyleCandidates = styles,
+            CustomerId = ctx.CustomerId,
         };
         jobs.Enqueue(job);
 
@@ -169,10 +160,125 @@ public sealed class FloorImportService(
         return job.Id;
     }
 
+    /// <summary>試行結果から別の候補を選び、その設定で解析し直す（自動の試行はしない）。元の解析結果は破棄する。</summary>
+    public async Task<Guid> ReparseAsync(Guid jobId, TrialSettings settings, CancellationToken ct = default)
+    {
+        currentUser.Require(Permissions.Projects.Import);
+        var old = GetJob(jobId);
+        if (old.Status != ParseJobStatus.Succeeded) throw new AppException("解析が完了していません。");
+        if (old.Saved) throw new AppException("この解析結果は既に保存されています。");
+
+        var job = new ParseJob
+        {
+            Id = Guid.NewGuid(), ProjectId = old.ProjectId, FloorName = old.FloorName, FileId = old.FileId, FileName = old.FileName,
+            FilePath = old.FilePath, Options = settings.Apply(old.Options), BeamMaterialId = old.BeamMaterialId,
+            OwnerUserId = currentUser.Id, OwnerUserName = currentUser.UserName,
+            AutoParse = false, StyleCandidates = old.StyleCandidates, CustomerId = old.CustomerId,
+        };
+        job.SetAutoResult(AutoParser.Describe(settings, "試行結果から選び直し"), false, old.Fingerprint, settings, old.Trials);
+        jobs.Remove(old.Id);
+        jobs.Enqueue(job);
+
+        await audit.LogAsync(new AuditEntry(AuditCategory.Action, "ParseReparse", $"試行結果から選び直して解析：{old.FileName}（{old.FloorName}）")
+        {
+            EntityType = nameof(Project), EntityId = old.ProjectId.ToString(), Detail = settings,
+        }, ct);
+        return job.Id;
+    }
+
+    /// <summary>画法の記憶を読む（新しく使われたものから上限まで）。</summary>
+    private static async Task<List<StyleCandidate>> LoadStylesAsync(IAppDbContext db, CancellationToken ct)
+    {
+        var rows = await db.DrawingStyles.AsNoTracking().OrderByDescending(s => s.LastUsed)
+            .Take(DrawingStyleMatching.MaxProfiles).ToListAsync(ct);
+        return rows.Select(ToCandidate).ToList();
+    }
+
+    private static StyleCandidate ToCandidate(DrawingStyle s) => new(
+        s.Id, s.CustomerId, s.Source, s.LastUsed, JsonSerializer.Deserialize<double[]>(s.Fingerprint) ?? [],
+        new TrialSettings(s.BeamColor, s.PillarColor, (PillarDrawingMethod)s.PillarMethod, s.CuttingColor, (PillarDrawingMethod)s.CuttingMethod,
+                          s.DownPillarColor, s.LianjieColor, (LianjieParsingMethod)s.LianjieMethod));
+
+    private static void CopySettings(DrawingStyle row, TrialSettings t)
+    {
+        row.BeamColor = t.Beam; row.PillarColor = t.Pillar; row.PillarMethod = (int)t.PillarMethod;
+        row.CuttingColor = t.Cutting; row.CuttingMethod = (int)t.CuttingMethod; row.DownPillarColor = t.DownPillar;
+        row.LianjieColor = t.Lianjie; row.LianjieMethod = (int)t.LianjieMethod;
+    }
+
+    /// <summary>
+    /// 保存した図面の画法と使った設定を覚える。同じ顧客でほぼ同じ指紋の画法があれば更新、無ければ追加し、上限を超えたら古いものから消す。
+    /// </summary>
+    private async Task RememberStyleAsync(IAppDbContext db, ParseJob job, CancellationToken ct)
+    {
+        if (job.Fingerprint is null || job.Chosen is null) return;
+        try
+        {
+            var rows = await db.DrawingStyles.OrderByDescending(s => s.LastUsed).Take(DrawingStyleMatching.MaxProfiles).ToListAsync(ct);
+            var now = clock.GetUtcNow().UtcDateTime;
+            var same = DrawingStyleMatching.FindSame(rows.Select(ToCandidate).ToList(), job.Fingerprint, job.CustomerId);
+            if (same is not null)
+            {
+                var row = rows.First(r => r.Id == same.Id);
+                CopySettings(row, job.Chosen);
+                row.Source = job.FileName; row.LastUsed = now; row.Uses++;
+            }
+            else
+            {
+                var row = new DrawingStyle
+                {
+                    CustomerId = job.CustomerId, Source = job.FileName, Created = now, LastUsed = now, Uses = 1,
+                    Fingerprint = JsonSerializer.Serialize(job.Fingerprint),
+                };
+                CopySettings(row, job.Chosen);
+                db.DrawingStyles.Add(row);
+                // 追加で上限を超えるぶん、最後に使った日時が古いものから消す
+                foreach (var old in rows.OrderBy(r => r.LastUsed).Take(Math.Max(0, rows.Count - DrawingStyleMatching.MaxProfiles + 1)))
+                    db.DrawingStyles.Remove(old);
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 画法の記憶に失敗しても、解析結果の保存は有効
+            logger.LogWarning(ex, "画法の記憶に保存できませんでした {File}", job.FileName);
+        }
+    }
+
     public ParseJob GetJob(Guid jobId)
     {
         currentUser.Require(Permissions.Projects.Import);
         return jobs.Get(jobId) ?? throw new AppException("解析結果が見つかりません。時間がたって破棄された可能性があります。もう一度取り込んでください。");
+    }
+
+    /// <summary>
+    /// 保存前の解析結果のプレビュー（解析結果を元の図面の上に重ねる）。取り込み画面で使用者が内容を照合するためのもの。
+    /// </summary>
+    /// <summary>自動解析の過程の表示用：解析中の図面を線色ごとの図形にする（解析結果は使わない。原図の縮図）。</summary>
+    public async Task<ColorPreviewDrawing> GetJobDrawingAsync(Guid jobId, CancellationToken ct = default)
+    {
+        var job = GetJob(jobId);
+        var stats = await Task.Run(() => JwwColorStats.Read(job.FilePath), ct);
+        return ColorPreviewService.BuildDrawing(stats);
+    }
+
+    public async Task<FloorSceneData> GetJobSceneAsync(Guid jobId, CancellationToken ct = default)
+    {
+        var job = GetJob(jobId);
+        if (job.Status != ParseJobStatus.Succeeded || job.Result is not { } r) throw new AppException("解析が完了していません。");
+        var sub = r.Floor;
+        var scene = FloorSceneService.Build(sub.Scale, sub.Location?.X ?? 0, sub.Location?.Y ?? 0, sub.Width, sub.Height,
+            r.Beams, r.Holes, r.Pillars, r.LinkParts, r.Lianjies, r.DownPillars, r.Cuttings);
+        try
+        {
+            var stats = await Task.Run(() => JwwColorStats.Read(job.FilePath), ct);
+            return FloorSceneService.WithBackground(scene, stats);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // 下絵が読めなくても解析結果だけは表示する
+            return scene;
+        }
     }
 
     public void Discard(Guid jobId)
@@ -182,11 +288,17 @@ public sealed class FloorImportService(
     }
 
     /// <summary>解析結果を階として保存し、工事の集計を更新する。</summary>
-    public async Task<Guid> SaveAsync(Guid jobId, CancellationToken ct = default)
+    /// <summary>
+    /// 解析結果を階として保存する。階名は解析が終わってから使用者が決めたもの（省略時は取り込み時の階名）。
+    /// </summary>
+    public async Task<Guid> SaveAsync(Guid jobId, string? floorName = null, CancellationToken ct = default)
     {
         currentUser.Require(Permissions.Projects.Import);
         var job = GetJob(jobId);
         if (job.Status != ParseJobStatus.Succeeded || job.Result is null) throw new AppException("解析が完了していません。");
+        var name = (floorName ?? job.FloorName).Trim();
+        if (name.Length == 0) throw new AppException("階名を入力してください。");
+        if (name.Length > 100) throw new AppException("階名は 100 文字以内で入力してください。");
         if (!job.TryMarkSaved()) throw new AppException("この解析結果は既に保存されています。");
 
         try
@@ -194,14 +306,14 @@ public sealed class FloorImportService(
             await using var db = await dbFactory.CreateAsync(ct);
             var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == job.ProjectId, ct) ?? throw new NotFoundException("工事");
             if (project.ImportBlockedReason() is { } blocked) throw new AppException(blocked);
-            if (await db.Floors.AnyAsync(f => f.ProjectId == project.Id && f.Name == job.FloorName, ct))
-                throw new AppException($"階「{job.FloorName}」は既に取り込まれています。");
+            if (await db.Floors.AnyAsync(f => f.ProjectId == project.Id && f.Name == name, ct))
+                throw new AppException($"階「{name}」は既に取り込まれています。");
 
             var r = job.Result;
             var sub = r.Floor;
             var floor = new Floor
             {
-                ProjectId = project.Id, Name = job.FloorName, SourceFileId = job.FileId,
+                ProjectId = project.Id, Name = name, SourceFileId = job.FileId,
                 BeamCount = r.Beams.Count,
                 HorizontalBeamsCount = r.Beams.Count(b => b.DirectionType == BeamDirectionType.Horizontal),
                 VerticalBeamsCount = r.Beams.Count(b => b.DirectionType == BeamDirectionType.Vertical),
@@ -225,14 +337,14 @@ public sealed class FloorImportService(
             foreach (var b in r.Beams)
             {
                 b.JwProjectSubDataId = floorKey;
-                b.FloorName = job.FloorName;
+                b.FloorName = name;
                 // 旧版：取り込み時に選んだ「モジュール」（梁材料）を全梁に設定
                 b.BeamXHId = beamMaterial?.Id.ToString() ?? "";
                 b.BeamXHName = beamMaterial?.GeneralTitle ?? "";
             }
             foreach (var x in r.Pillars) x.JwProjectSubDataId = floorKey;
             foreach (var x in r.LinkParts) x.JwProjectSubDataId = floorKey;
-            foreach (var x in r.Lianjies) { x.JwProjectSubDataId = floorKey; x.ProjectSubName = job.FloorName; }
+            foreach (var x in r.Lianjies) { x.JwProjectSubDataId = floorKey; x.ProjectSubName = name; }
             foreach (var x in r.DownPillars) x.JwProjectSubDataId = floorKey;
             foreach (var x in r.Cuttings) x.JwProjectSubDataId = floorKey;
             foreach (var x in r.AddedHoleMarks) x.JwProjectSubDataId = floorKey;
@@ -255,6 +367,9 @@ public sealed class FloorImportService(
                 EntityType = nameof(Floor), EntityId = floor.Id.ToString(),
                 Detail = new { job.FileName, floor.BeamCount, floor.PillarCount, floor.BCount, floor.BGCount, Lianjie = r.Lianjies.Count, r.ElapsedMs },
             }, ct);
+
+            // 画法の記憶：この図面の画法と使った設定を覚える（失敗しても保存は有効）
+            await RememberStyleAsync(db, job, ct);
 
             jobs.Remove(jobId);
             return floor.Id;

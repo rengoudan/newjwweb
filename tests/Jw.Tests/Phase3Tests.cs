@@ -146,6 +146,71 @@ public class Phase3Tests
     }
 
     [Fact]
+    public async Task Gend_distance_is_saved_only_for_gend_beams()
+    {
+        await using var host = await TestHost.CreateAsync();
+        await using var scope = host.ScopeAs("tanaka", Operator);
+        var sp = scope.ServiceProvider;
+        var projectId = await SeedProjectAsync(sp);
+        var floorId = await ImportAsync(sp, projectId, "fuzu1.jww", "1階");
+        var floors = sp.GetRequiredService<FloorService>();
+        var beams = (await floors.GetWorkbenchAsync(floorId)).Beams;
+        var gend = beams[0];
+        var plain = beams[1];
+
+        // 旧版の G 端の梁として印を付ける（解析結果の HasBFG に相当）
+        await using (var db = await host.RawDbAsync())
+        {
+            var row = await db.FloorBeams.SingleAsync(b => b.Id == gend.Id);
+            row.HasBFG = true;
+            row.BaiFangGTBDistance = BaiFangGTBDistanceType.A35;
+            await db.SaveChangesAsync();
+        }
+
+        await floors.UpdateBeamAsync(new BeamEditInput { BeamId = gend.Id, BeamCode = gend.BeamCode, GongQu = gend.GongQu, HasCsv = gend.HasCsv, BfgDistance = BaiFangGTBDistanceType.A29 });
+        await floors.UpdateBeamAsync(new BeamEditInput { BeamId = plain.Id, BeamCode = plain.BeamCode, GongQu = plain.GongQu, HasCsv = plain.HasCsv, BfgDistance = BaiFangGTBDistanceType.A29 });
+
+        var after = (await floors.GetWorkbenchAsync(floorId)).Beams.ToDictionary(b => b.Id);
+        Assert.True(after[gend.Id].HasBfg);
+        Assert.Equal(BaiFangGTBDistanceType.A29, after[gend.Id].BfgDistance);
+        Assert.False(after[plain.Id].HasBfg);
+        Assert.Equal(BaiFangGTBDistanceType.A35, after[plain.Id].BfgDistance);
+    }
+
+    [Fact]
+    public async Task Batch_gongqu_changes_only_the_given_beams_and_is_audited()
+    {
+        await using var host = await TestHost.CreateAsync();
+        await using var scope = host.ScopeAs("tanaka", Operator);
+        var sp = scope.ServiceProvider;
+        var projectId = await SeedProjectAsync(sp);
+        var floorId = await ImportAsync(sp, projectId, "fuzu1.jww", "1階");
+        var floors = sp.GetRequiredService<FloorService>();
+        var beams = (await floors.GetWorkbenchAsync(floorId)).Beams;
+        Assert.True(beams.Count >= 3);
+        var before = beams.ToDictionary(b => b.Id, b => b.GongQu);
+        var picked = beams.Take(2).Select(b => b.Id).ToList();
+
+        var first = await floors.ChangeBeamsGongquAsync(picked, "C");
+        Assert.Equal(2, first.Updated);
+        Assert.Equal(0, first.Missing);
+        var after = (await floors.GetWorkbenchAsync(floorId)).Beams.ToDictionary(b => b.Id);
+        foreach (var id in picked) Assert.Equal("C", after[id].GongQu);
+        foreach (var b in beams.Skip(2)) Assert.Equal(before[b.Id], after[b.Id].GongQu);
+
+        // 未設定に戻す：見つからない ID は数えるだけ。前の工区が入っていた梁は「上書き」として数える
+        var again = await floors.ChangeBeamsGongquAsync(picked.Append("no-such-beam").ToList(), "");
+        Assert.Equal(2, again.Updated);
+        Assert.Equal(2, again.Overwritten);
+        Assert.Equal(1, again.Missing);
+        after = (await floors.GetWorkbenchAsync(floorId)).Beams.ToDictionary(b => b.Id);
+        foreach (var id in picked) Assert.Equal("", after[id].GongQu);
+
+        await using var db = await host.RawDbAsync();
+        Assert.Equal(2, await db.AuditLogs.CountAsync(a => a.EntityType == "FloorBeam" && a.Summary.Contains("工区")));
+    }
+
+    [Fact]
     public async Task Beam_edit_is_audited()
     {
         await using var host = await TestHost.CreateAsync();

@@ -37,6 +37,11 @@ public sealed class BudgetLineInput
     public Guid ConcurrencyStamp { get; set; }
 }
 
+/// <summary>予算作成で選べる梁の材料。</summary>
+public sealed record BeamMaterialOption(Guid Id, string Name);
+
+public sealed record BeamMaterialChoices(IReadOnlyList<BeamMaterialOption> Materials, Guid? DefaultId);
+
 /// <summary>见積書文件。</summary>
 public sealed record ExportedFile(string FileName, string ContentType, byte[] Content);
 
@@ -122,6 +127,19 @@ public sealed class BudgetService(
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>予算作成時に選ぶ梁の材料の候補と、初期選択（梁の分類の既定材料）。</summary>
+    public async Task<BeamMaterialChoices> GetBeamMaterialChoicesAsync(CancellationToken ct = default)
+    {
+        currentUser.Require(Permissions.Budget.Edit);
+        await using var db = await dbFactory.CreateAsync(ct);
+        var materials = await db.Materials.AsNoTracking().Where(m => m.Kind == MaterialKind.Beam)
+            .OrderBy(m => m.Name).ThenBy(m => m.Spec)
+            .Select(m => new BeamMaterialOption(m.Id, m.Name + (m.Spec != null ? " " + m.Spec : ""))).ToListAsync(ct);
+        var defaultId = await db.MaterialCategories.AsNoTracking().Where(c => c.Kind == MaterialKind.Beam && c.DefaultMaterialId != null)
+            .Select(c => c.DefaultMaterialId).FirstOrDefaultAsync(ct);
+        return new BeamMaterialChoices(materials, defaultId ?? materials.FirstOrDefault()?.Id);
+    }
+
     /// <summary>
     /// 図面の解析結果から予算明細を自動作成する（旧版 JwBudgePage.CreateBudge と同じ規則）：
     /// 金物は種別（B/BG）、柱は記号（TaggTitle）を材料の共通識別子と照合して個数を、
@@ -129,13 +147,22 @@ public sealed class BudgetService(
     /// 再作成すると前回の自動明細を置き換え、手入力の明細（カスタム予算）は残す。
     /// 旧版は材料が見つからないと途中で止まったが、新版は「識別失敗」明細（単価 0）として残し、材料を登録して再作成できるようにした。
     /// </summary>
-    public async Task<Guid> GenerateAsync(Guid projectId, CancellationToken ct = default)
+    public async Task<Guid> GenerateAsync(Guid projectId, Guid? beamMaterialId = null, CancellationToken ct = default)
     {
         currentUser.Require(Permissions.Budget.Edit);
         await using var db = await dbFactory.CreateAsync(ct);
         var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == projectId, ct) ?? throw new NotFoundException("工事");
         var floorKeys = (await db.Floors.Where(f => f.ProjectId == projectId).Select(f => f.Id).ToListAsync(ct)).Select(id => id.ToString()).ToList();
         if (floorKeys.Count == 0) throw new AppException("図面がまだ解析されていません。先に図面を取り込んでください。");
+
+        // 梁の材料は予算作成時に決める。指定があれば、この工事の全階の梁にその材料を設定してから集計する。
+        Domain.Materials.Material? beamMaterial = null;
+        if (beamMaterialId is { } bm)
+        {
+            beamMaterial = await db.Materials.AsNoTracking()
+                               .FirstOrDefaultAsync(m => m.Id == bm && m.Kind == MaterialKind.Beam, ct)
+                           ?? throw new AppException("選択した梁の材料が見つかりません。");
+        }
 
         var budget = await db.Budgets.Include(b => b.Lines).FirstOrDefaultAsync(b => b.ProjectId == projectId, ct);
         if (budget is null)
@@ -170,7 +197,15 @@ public sealed class BudgetService(
         foreach (var g in links.GroupBy(l => l.GouJianType.ToString()))
             Add(g.Key, g.Count(), byTitle.GetValueOrDefault(g.Key), MaterialKind.Hardware, "個");
 
-        var beams = await db.FloorBeams.AsNoTracking().Where(b => floorKeys.Contains(b.JwProjectSubDataId)).ToListAsync(ct);
+        var beams = await db.FloorBeams.Where(b => floorKeys.Contains(b.JwProjectSubDataId)).ToListAsync(ct);
+        if (beamMaterial is not null)
+        {
+            foreach (var b in beams)
+            {
+                b.BeamXHId = beamMaterial.Id.ToString();
+                b.BeamXHName = beamMaterial.GeneralTitle ?? "";
+            }
+        }
         foreach (var g in beams.GroupBy(b => b.BeamXHId ?? ""))
             Add(string.IsNullOrEmpty(g.Key) ? "梁（材料未指定）" : g.Key, Convert.ToDecimal(g.Sum(b => b.Length) / 1000),
                 byId.GetValueOrDefault(g.Key), MaterialKind.Beam, "m");

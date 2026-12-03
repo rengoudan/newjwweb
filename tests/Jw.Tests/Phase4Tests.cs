@@ -178,6 +178,34 @@ public class Phase4Tests
     }
 
     [Fact]
+    public async Task Beam_material_chosen_at_budget_time_is_applied_to_all_floor_beams()
+    {
+        await using var host = await TestHost.CreateAsync();
+        await using var scope = host.ScopeAs("tanaka", Operator);
+        var sp = scope.ServiceProvider;
+        var materials = sp.GetRequiredService<MaterialService>();
+        var beamCat = await materials.SaveCategoryAsync(new CategoryInput { Name = "H形鋼", Kind = MaterialKind.Beam });
+        var beamMat = await materials.SaveMaterialAsync(new MaterialInput { CategoryId = beamCat, Name = "H形鋼", Spec = "200x100", UnitName = "m", UnitPrice = 1000 });
+        // 取り込み時は梁の材料を指定しない
+        var (projectId, floorId) = await ImportAsync(sp);
+
+        var budgets = sp.GetRequiredService<BudgetService>();
+        var choices = await budgets.GetBeamMaterialChoicesAsync();
+        Assert.Contains(choices.Materials, m => m.Id == beamMat);
+        Assert.Equal(beamMat, choices.DefaultId);
+
+        var budgetId = await budgets.GenerateAsync(projectId, beamMat);
+        var detail = await budgets.GetAsync(budgetId);
+        var beamLine = detail.Lines.Single(l => l.Kind == MaterialKind.Beam);
+        Assert.Equal(BudgetLineSource.Auto, beamLine.Source);
+        Assert.Equal(beamMat, beamLine.MaterialId);
+        Assert.DoesNotContain(detail.Lines, l => l.Source == BudgetLineSource.AutoFailed && l.ItemName == "梁（材料未指定）");
+
+        var wb = await sp.GetRequiredService<FloorService>().GetWorkbenchAsync(floorId);
+        Assert.Equal(Math.Round((decimal)wb.Beams.Sum(b => b.Length) / 1000, 3), Math.Round(beamLine.Quantity, 3));
+    }
+
+    [Fact]
     public async Task Workbench_lists_needs_check_and_csv_pending_floors()
     {
         await using var host = await TestHost.CreateAsync();

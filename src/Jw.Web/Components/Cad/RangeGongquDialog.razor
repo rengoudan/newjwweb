@@ -1,0 +1,34 @@
+@* 範囲選択で選んだ梁の工区を選ぶ（旧版 RGBControls.Classes.GongquDialog）。Result は工区（未設定は空文字）。 *@
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-3">@string.Format(L["選択した梁 {0} 本の工区を設定"], Count)</MudText>
+        <MudSelect T="string" @bind-Value="_value" Label="@L["工区"]" Variant="Variant.Outlined" Margin="Margin.Dense">
+            @foreach (var g in _items)
+            {
+                <MudSelectItem T="string" Value="@g.Value">@g.Text</MudSelectItem>
+            }
+        </MudSelect>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Cancel()">@L["キャンセル"]</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => MudDialog.Close(DialogResult.Ok(_value))">@L["保存"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    /// <summary>選んだ梁の本数（見出しに出す）。</summary>
+    [Parameter] public int Count { get; set; }
+    /// <summary>初期値（選んだ梁で一番多い工区）。</summary>
+    [Parameter] public string Initial { get; set; } = "A";
+
+    private string _value = "A";
+    private List<(string Text, string Value)> _items = [];
+
+    protected override void OnInitialized()
+    {
+        _items = Enumerable.Range('A', 26).Select(c => (((char)c).ToString(), ((char)c).ToString())).ToList();
+        _items.Add((L["未設定に戻す"], ""));
+        _value = Initial;
+    }
+}

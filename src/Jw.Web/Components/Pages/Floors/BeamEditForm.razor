@@ -1,0 +1,90 @@
+@using Jw.Application.Floors
+@using Jw.Cad.Export
+@using JwCore
+@inject FloorService Service
+@inject ExportService Exports
+@inject UiRunner Ui
+@inject IJSRuntime JS
+
+@* 梁の操作（旧版 NewJwBeamForm）：梁番号・工区・CSV 出力・G 端の 29／35 の保存、JW 図・CSV の出力。
+   梁の一覧の編集と、図面プレビューの梁画面の両方で使う。 *@
+<EditForm id="beam-form" Model="_model" OnValidSubmit="SaveAsync">
+    <DataAnnotationsValidator />
+    <MudStack Spacing="3">
+        <MudTextField @bind-Value="_model.BeamCode" For="() => _model.BeamCode" Label="@L["梁番号"]" Required="true"
+                      HelperText="@string.Format(L["元の番号：{0}"], Beam.InitialBeamCode)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        <MudSelect T="string" @bind-Value="_model.GongQu" Label="@L["工区"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                   AnchorOrigin="Origin.BottomCenter">
+            <MudSelectItem T="string" Value="@("")">@L["未設定"]</MudSelectItem>
+            @foreach (var g in _gongqus)
+            {
+                <MudSelectItem T="string" Value="@g">@g</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSwitch T="bool" @bind-Value="_model.HasCsv" Color="Color.Primary" Label="@L["梁製造 CSV に出力する"]" />
+        @if (Beam.HasBfg)
+        {
+            <MudSelect T="BaiFangGTBDistanceType" @bind-Value="_bfg" Label="@L["G 端の上下フランジ穴（先端からの距離）"]"
+                       Variant="Variant.Outlined" Margin="Margin.Dense" HelperText="@L["保存すると 2D 図・CSV・3D に反映されます"]">
+                <MudSelectItem T="BaiFangGTBDistanceType" Value="BaiFangGTBDistanceType.A29">29 mm</MudSelectItem>
+                <MudSelectItem T="BaiFangGTBDistanceType" Value="BaiFangGTBDistanceType.A35">35 mm</MudSelectItem>
+            </MudSelect>
+        }
+        <div class="d-flex justify-end">
+            <MudButton ButtonType="ButtonType.Submit" Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving">@L["保存"]</MudButton>
+        </div>
+    </MudStack>
+</EditForm>
+<MudDivider Class="my-4" />
+<div class="d-flex gap-2 flex-wrap">
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Download"
+               OnClick="() => ExportAsync(BeamExportKind.Jw)">@L["JW 図を出力"]</MudButton>
+    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Download"
+               OnClick="() => ExportAsync(BeamExportKind.Csv)">@L["CSV を出力"]</MudButton>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Guid FloorId { get; set; }
+    [Parameter, EditorRequired] public BeamRow Beam { get; set; } = default!;
+    /// <summary>保存できたとき。</summary>
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private BeamEditInput _model = new();
+    private BaiFangGTBDistanceType _bfg;
+    private List<string> _gongqus = [];
+    private BeamRow? _bound;
+    private bool _saving;
+
+    protected override void OnParametersSet()
+    {
+        // 別の梁・保存後に読み直した梁（同じ ID でも中身が新しい）では、入力を取り直す
+        if (ReferenceEquals(_bound, Beam)) return;
+        _bound = Beam;
+        _model = new BeamEditInput { BeamId = Beam.Id, BeamCode = Beam.BeamCode, GongQu = Beam.GongQu, HasCsv = Beam.HasCsv };
+        _bfg = Beam.BfgDistance;
+        // A～Z の工区（旧版の候補）。今の工区が候補にない（A～Z 以外）場合も選べるように加える
+        _gongqus = Enumerable.Range('A', 26).Select(c => ((char)c).ToString()).ToList();
+        if (!string.IsNullOrEmpty(Beam.GongQu) && !_gongqus.Contains(Beam.GongQu)) _gongqus.Add(Beam.GongQu);
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _model.BfgDistance = Beam.HasBfg ? _bfg : null;
+        var ok = await Ui.RunAsync(() => Service.UpdateBeamAsync(_model), L["保存しました。"]);
+        _saving = false;
+        if (ok) await OnSaved.InvokeAsync();
+    }
+
+    /// <summary>JW 図・CSV を出力して、ブラウザでダウンロードする（旧版の出力ボタン）。</summary>
+    private async Task ExportAsync(BeamExportKind kind)
+    {
+        Jw.Application.Budgets.ExportedFile? file = null;
+        if (await Ui.RunAsync(async () => file = await Exports.ExportBeamAsync(FloorId, Beam.Id, kind), L["出力しました。"]))
+        {
+            using var stream = new MemoryStream(file!.Content);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("jwDownload", file.FileName, streamRef);
+        }
+    }
+}

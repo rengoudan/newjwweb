@@ -1,0 +1,59 @@
+@using Jw.Cad.Parsing
+@using JwShapeCommon.ColorInference
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            @L["項目ごとに、考えられる設定で実際に解析した結果です。★ が採用した設定です。別の候補を選ぶと、その項目だけ差し替えて解析し直します。"]
+        </MudText>
+        @if (Trials.SkippedReason is { } skipped)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">@skipped</MudAlert>
+        }
+        @foreach (var role in ParseTrials.TrialRoles)
+        {
+            var results = Trials.ResultsOf(role).ToList();
+            if (results.Count == 0) continue;
+            <div class="jw-cp-caption mt-3">@role</div>
+            <table class="jw-cp-table">
+                <thead><tr><th></th><th>@L["設定"]</th><th>@L["解析結果"]</th><th>@L["候補の出どころ"]</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var r in results)
+                    {
+                        var adopted = r.IsAdoptedIn(Adopted);
+                        <tr class="@(adopted ? "jw-cp-used" : null)" title="@(r.Evidence == "" ? r.Source : L["推定の根拠："].Value + r.Evidence)">
+                            <td>@(adopted ? "★" : "")</td>
+                            <td>@r.Label</td>
+                            <td>@(r.Valid ? r.Summary : (r.Error ?? r.Summary))</td>
+                            <td>@r.Source</td>
+                            <td>
+                                @if (!adopted && r.Valid)
+                                {
+                                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" OnClick="() => Pick(r)">@L["この設定で解析し直す"]</MudButton>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Cancel()">@L["閉じる"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    /// <summary>試行解析の結果。</summary>
+    [Parameter, EditorRequired] public ParseTrials Trials { get; set; } = default!;
+    /// <summary>いま採用している設定（★ の印と、差し替え先の基準）。</summary>
+    [Parameter, EditorRequired] public TrialSettings Adopted { get; set; } = default!;
+
+    /// <summary>候補の 1 項目だけを差し替えた設定を返して閉じる（呼び出し側で解析し直す）。</summary>
+    private void Pick(TrialResult r)
+    {
+        var next = Adopted.With(r.Role, r.Color, r.Method) with { LianjieMethod = r.LianjieMethod ?? Adopted.LianjieMethod };
+        MudDialog.Close(DialogResult.Ok(next));
+    }
+}

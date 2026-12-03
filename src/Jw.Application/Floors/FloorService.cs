@@ -37,7 +37,8 @@ public sealed record FloorListItem(
 
 public sealed record BeamRow(
     string Id, string BeamCode, string InitialBeamCode, string? GongQu, BeamDirectionType Direction, double Length,
-    KongzuType StartType, KongzuType EndType, int HoleCount, bool IsQiegeBeam, bool HasCsv, double X, double Y);
+    KongzuType StartType, KongzuType EndType, int HoleCount, bool IsQiegeBeam, bool HasCsv, double X, double Y,
+    bool HasBfg = false, BaiFangGTBDistanceType BfgDistance = BaiFangGTBDistanceType.A35);
 
 public sealed record PillarRow(string Id, string PillarCode, PillarBaseType BaseType, string? TaggTitle, double X, double Y);
 
@@ -63,6 +64,9 @@ public sealed class BeamEditInput
     public string? GongQu { get; set; }
 
     public bool HasCsv { get; set; } = true;
+
+    /// <summary>G 端の上下フランジ穴の位置（29／35）。G 端の梁（HasBFG）だけ変更できる。null は変更しない。</summary>
+    public BaiFangGTBDistanceType? BfgDistance { get; set; }
 }
 
 /// <summary>階（解析済み図面）の参照・削除と、梁の修正。</summary>
@@ -110,7 +114,7 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
         var beams = (await db.FloorBeams.AsNoTracking().Where(b => b.JwProjectSubDataId == key).ToListAsync(ct))
             .Select(b => new BeamRow(b.Id, b.BeamCode, b.InitialBeamCode, b.GongQu, b.DirectionType, b.Length,
                 b.StartTelosType, b.EndTelosType, holeCounts.GetValueOrDefault(b.Id), b.IsQiegeBeam, b.HasCsv,
-                b.CenterPoint?.X ?? b.Location?.X ?? 0, b.CenterPoint?.Y ?? b.Location?.Y ?? 0))
+                b.CenterPoint?.X ?? b.Location?.X ?? 0, b.CenterPoint?.Y ?? b.Location?.Y ?? 0, b.HasBFG, b.BaiFangGTBDistance))
             .OrderBy(b => b.BeamCode, NaturalComparer.Instance).ToList();
 
         var pillars = (await db.FloorPillars.AsNoTracking().Where(p => p.JwProjectSubDataId == key).ToListAsync(ct))
@@ -147,17 +151,56 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
         if (beam.BeamCode != code) changes.Add(new("BeamCode", beam.BeamCode, code));
         if ((beam.GongQu ?? "") != gongqu) changes.Add(new("GongQu", beam.GongQu, gongqu));
         if (beam.HasCsv != input.HasCsv) changes.Add(new("HasCsv", beam.HasCsv.ToString(), input.HasCsv.ToString()));
+        // 旧版 NewJwBeamForm.GDistance：G 端の 29／35 を保存（穴の位置は次に梁を読むときに計算し直される）
+        var bfg = beam.HasBFG && input.BfgDistance is { } d && d != beam.BaiFangGTBDistance ? d : (BaiFangGTBDistanceType?)null;
+        if (bfg is { } b) changes.Add(new("BfgDistance", beam.BaiFangGTBDistance.ToString(), b.ToString()));
         if (changes.Count == 0) return;
 
         beam.BeamCode = code;
         beam.GongQu = gongqu;
         beam.HasCsv = input.HasCsv;
+        if (bfg is { } newBfg) beam.BaiFangGTBDistance = newBfg;
         await db.SaveChangesAsync(ct);
 
         await audit.LogAsync(new AuditEntry(AuditCategory.Data, AuditActions.Update, $"梁「{code}」を変更（{beam.FloorName}）")
         {
             EntityType = "FloorBeam", EntityId = beam.Id, Detail = changes,
         }, ct);
+    }
+
+    /// <summary>
+    /// 範囲選択で選んだ梁の工区をまとめて設定する（旧版 Sub.GongquBatch。梁ごとに完了メッセージを出さず、まとめて 1 回保存する）。
+    /// 空の工区は「未設定」。見つからない梁（削除済みなど）は数えるだけで、変更はしない。
+    /// </summary>
+    public async Task<GongquBatchResult> ChangeBeamsGongquAsync(IReadOnlyList<string> beamIds, string gongqu, CancellationToken ct = default)
+    {
+        currentUser.Require(Permissions.Projects.Edit);
+        var ids = beamIds.Where(i => !string.IsNullOrEmpty(i)).Distinct().ToList();
+        if (ids.Count == 0) return new GongquBatchResult(0, 0, 0);
+        var target = string.IsNullOrWhiteSpace(gongqu) ? "" : gongqu.Trim();
+
+        await using var db = await dbFactory.CreateAsync(ct);
+        var beams = await db.FloorBeams.Where(b => ids.Contains(b.Id)).ToListAsync(ct);
+        var changes = new List<AuditChange>();
+        var overwritten = 0;
+        foreach (var b in beams)
+        {
+            var before = b.GongQu ?? "";
+            if (before == target) continue;
+            if (before != "") overwritten++; // 別の工区から変えた梁
+            changes.Add(new(b.BeamCode, before, target));
+            b.GongQu = target;
+        }
+        if (changes.Count > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            var name = target == "" ? "未設定" : $"「{target}」";
+            await audit.LogAsync(new AuditEntry(AuditCategory.Data, AuditActions.Update, $"梁 {changes.Count} 本の工区を{name}に変更")
+            {
+                EntityType = "FloorBeam", Detail = changes,
+            }, ct);
+        }
+        return new GongquBatchResult(beams.Count, overwritten, ids.Count - beams.Count);
     }
 
     /// <summary>階を削除する（論理削除）。解析明細は追跡用に残し、工事の集計を再計算する。</summary>
@@ -184,6 +227,9 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
         return keys.ToDictionary(k => k, k => new FloorCheck(beams.GetValueOrDefault(k), pillars.GetValueOrDefault(k), noHole.GetValueOrDefault(k)));
     }
 }
+
+/// <summary>範囲選択の工区設定の結果。Updated＝対象の梁の本数、Overwritten＝別の工区から変えた本数、Missing＝見つからなかった本数。</summary>
+public sealed record GongquBatchResult(int Updated, int Overwritten, int Missing);
 
 /// <summary>梁番号などの自然順比較（B2 &lt; B10）。</summary>
 internal sealed class NaturalComparer : IComparer<string?>

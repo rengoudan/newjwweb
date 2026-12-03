@@ -1,0 +1,297 @@
+﻿@using Jw.Application.Customers
+@using Jw.Cad.Parsing
+@using Microsoft.AspNetCore.Components.Forms
+@inject ColorPreviewService Service
+@inject UiRunner Ui
+@inject IJSRuntime JS
+@inject IDialogService Dialogs
+@implements IAsyncDisposable
+
+@*
+    解析前の「色分布の確認」（旧版 ColorPreviewForm）。
+    左上：解析設定の各色に、図面上のデータが何件あるか（0 件は ⚠）。
+    左下：線色ごとの件数と、その色を使っている設定項目。ここで選んだ線色を設定項目に割り当てられる。
+    右　：図面全体の縮図。選択中の線色を赤で強調表示する。
+    「設定に反映」で呼び出し元（解析設定画面）の選択だけを変える。保存はしない。
+*@
+<MudDialog>
+    <DialogContent>
+        <div class="jw-cp-head">
+            @if (FileId is null)
+            {
+                <MudFileUpload T="IBrowserFile" FilesChanged="OnFileAsync" Accept=".jww" Disabled="_loading">
+                    <CustomContent>
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Outlined.UploadFile"
+                                   OnClick="@context.OpenFilePickerAsync" Disabled="_loading">@L["図面ファイル（.jww）を選択"]</MudButton>
+                    </CustomContent>
+                </MudFileUpload>
+            }
+            @if (_loading)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                <span class="jw-sub">@L["図面を読み込んでいます…"]</span>
+            }
+            else if (_data is not null)
+            {
+                <span>
+                    <b>@_data.FileName</b>
+                    <span class="jw-sub">
+                        @string.Format(L["縮尺 1/{0}　線 {1:N0}・ソリッド {2:N0}・文字 {3:N0}（ブロック {4:N0} 個を展開済み）"],
+                                 _data.Scale, _data.LineCount, _data.SolidCount, _data.TextCount, _data.BlockCount)
+                    </span>
+                </span>
+            }
+            else if (FileId is null)
+            {
+                <span class="jw-sub">@L["図面を選ぶと、線・ソリッド・文字を線色ごとに数え、いま選んでいる色にデータがあるかを確認できます（設定は変わりません）。"]</span>
+            }
+        </div>
+
+        @if (_data is not null)
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                @(AllowAssign
+                    ? L["上の一覧で設定項目を選び、下の一覧で線色を選んで「割り当て」（ダブルクリックでも可）。"]
+                    : L["一覧で色を選ぶと、右の図で赤く表示します（参照のみ。色の変更は顧客画面の「解析設定」で行います）。"])
+            </MudText>
+            <div class="jw-cp-body">
+                <div class="jw-cp-left">
+                    @if (_assign.Count > 0)
+                    {
+                        <div class="jw-cp-caption">@L["解析設定の色（現在の選択）"]</div>
+                        <table class="jw-cp-table">
+                            <thead><tr><th>@L["設定項目"]</th><th>@L["線色"]</th><th>@L["図面上の件数"]</th><th></th></tr></thead>
+                            <tbody>
+                                @for (var i = 0; i < _assign.Count; i++)
+                                {
+                                    var idx = i;
+                                    var a = _assign[i];
+                                    var orig = _original[a.Setting];
+                                    var changed = orig != a.Color;
+                                    var row = RowOf(a.Color);
+                                    var bad = a.Color < 0 || (row?.Total ?? 0) == 0;
+                                    <tr class="@RowClass(idx == _selSetting, changed ? "jw-cp-changed" : bad ? "jw-cp-bad" : null)" @onclick="() => SelectSetting(idx)">
+                                        <td>@a.Setting</td>
+                                        <td>
+                                            @if (changed)
+                                            {
+                                                <span>@JwPen.ColorName(orig) → </span>
+                                            }
+                                            <Swatch Color="a.Color" />@JwPen.ColorName(a.Color)
+                                        </td>
+                                        <td>@(a.Color < 0 ? "⚠ " + L["未設定"] : row is null || row.Total == 0 ? "⚠ " + L["この色のデータがありません"] : Describe(row))</td>
+                                        <td class="jw-cp-act">
+                                            @if (changed && AllowAssign)
+                                            {
+                                                <span @onclick:stopPropagation="true">
+                                                    <MudIconButton Icon="@Icons.Material.Outlined.Undo" Size="Size.Small" title="@L["元に戻す"]"
+                                                                   OnClick="() => Revert(idx)" />
+                                                </span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+
+                    <div class="jw-cp-caption">@L["線色ごとの件数"]</div>
+                    <div class="jw-cp-scroll">
+                        <table class="jw-cp-table">
+                            <thead><tr><th>@L["線色"]</th><th class="num">@L["線"]</th><th class="num">@L["ソリッド"]</th><th class="num">@L["文字"]</th><th class="num">@L["ブロック内"]</th><th>@L["設定での用途"]</th></tr></thead>
+                            <tbody>
+                                @foreach (var r in _data.Rows)
+                                {
+                                    var c = r.Color;
+                                    var usage = string.Join("・", _assign.Where(a => a.Color == c).Select(a => a.Setting));
+                                    <tr class="@RowClass(c == _selColor, !IsAssignable(c) ? "jw-cp-gray" : usage.Length > 0 ? "jw-cp-used" : null)"
+                                        @onclick="() => SelectColor(c)" @ondblclick="() => AssignSelected(c)">
+                                        <td><Swatch Color="c" />@JwPen.ColorName(c)</td>
+                                        <td class="num">@r.Lines.ToString("N0")</td>
+                                        <td class="num">@r.Solids.ToString("N0")</td>
+                                        <td class="num">@r.Texts.ToString("N0")</td>
+                                        <td class="num">@(r.BlockItems == 0 ? "" : r.BlockItems.ToString("N0"))</td>
+                                        <td>@usage</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    @if (AllowAssign && _assign.Count > 0)
+                    {
+                        <div class="jw-cp-assign">
+                            <b>@(_selColor is { } sc ? L["線色"] + " " + JwPen.ColorName(sc) : L["線色：－"])</b>
+                            <span>@L["を"]</span>
+                            <div class="jw-cp-target-box"><MudSelect T="int" @bind-Value="_target" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Class="jw-cp-target">
+                                @for (var i = 0; i < _assign.Count; i++)
+                                {
+                                    var name = _assign[i].Setting; // 子コンテンツは後で描画されるので、ループ変数を直接使わない
+                                    <MudSelectItem T="int" Value="i">@name</MudSelectItem>
+                                }
+                            </MudSelect></div>
+                            <span>@L["に"]</span>
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" Disabled="!CanAssign"
+                                       OnClick="() => AssignSelected(_selColor!.Value)">@L["割り当て"]</MudButton>
+                            @if (_selColor is { } nc && !IsAssignable(nc))
+                            {
+                                <span class="jw-sub">@string.Format(L["{0} は解析設定で選べない線色です"], JwPen.ColorName(nc))</span>
+                            }
+                        </div>
+                    }
+                </div>
+                <div class="jw-cp-right">
+                    <canvas @ref="_canvas" class="jw-cp-canvas"></canvas>
+                    <div class="jw-sub" title="@L["ソリッドは塗りつぶし、文字は点で表示します"]">
+                        <span class="jw-cp-red">■</span> @L["選択中の線色"]　<span class="jw-cp-grey">■</span> @L["その他の線色"]
+                        @L["ホイール：拡大縮小／ドラッグ：移動／ダブルクリック：全体表示"]
+                    </div>
+                </div>
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (AllowAssign && Changes.Count > 0)
+        {
+            <span class="jw-cp-status">@string.Format(L["変更 {0} 件。「設定に反映」で反映されます。"], Changes.Count) @(ApplyHint ?? L["保存は解析設定画面の「保存」で行います。"].Value)</span>
+        }
+        <MudSpacer />
+        <MudButton OnClick="CancelAsync">@(AllowAssign ? L["キャンセル"] : L["閉じる"])</MudButton>
+        @if (AllowAssign)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="Changes.Count == 0"
+                       OnClick="() => MudDialog.Close(DialogResult.Ok(Changes))">@L["設定に反映"]</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    /// <summary>照合する解析設定の色（表示名と線色）。空なら線色の一覧と図だけ。</summary>
+    [Parameter] public IReadOnlyList<ColorAssignment> Assignments { get; set; } = [];
+    /// <summary>false なら参照のみ（割り当て・反映の操作を出さない）。</summary>
+    [Parameter] public bool AllowAssign { get; set; } = true;
+    /// <summary>アップロード済みの図面（取り込み画面から開くとき）。null なら画面で図面を選ぶ。</summary>
+    [Parameter] public Guid? FileId { get; set; }
+    /// <summary>「設定に反映」の後の反映先の説明。null なら解析設定画面の説明。</summary>
+    [Parameter] public string? ApplyHint { get; set; }
+
+    /// <summary>解析設定で選べる線色の範囲（lc0〜lc14）。</summary>
+    private const int MinAssignable = 0, MaxAssignable = 14;
+
+    private ColorPreviewData? _data;
+    private List<ColorAssignment> _assign = [];
+    private Dictionary<string, int> _original = [];
+    private Dictionary<int, JwwColorStats.ColorRow> _rows = [];
+    private ElementReference _canvas;
+    private bool _loading;
+    private bool _needAttach;
+    private int _selSetting = -1;
+    private int? _selColor;
+    private int _target;
+
+    private List<ColorAssignment> Changes => _assign.Where(a => _original[a.Setting] != a.Color).ToList();
+    private bool CanAssign => _selColor is { } c && IsAssignable(c) && _target >= 0 && _target < _assign.Count && _assign[_target].Color != c;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _assign = Assignments.ToList();
+        _original = _assign.ToDictionary(a => a.Setting, a => a.Color);
+        if (FileId is { } id) await LoadAsync(() => Service.AnalyzeStoredAsync(id));
+    }
+
+    private async Task OnFileAsync(IBrowserFile file)
+    {
+        await LoadAsync(async () =>
+        {
+            await using var stream = file.OpenReadStream(ColorPreviewService.MaxFileSize);
+            return await Service.AnalyzeUploadAsync(stream, file.Name);
+        });
+    }
+
+    private async Task LoadAsync(Func<Task<ColorPreviewData>> load)
+    {
+        _loading = true;
+        StateHasChanged();
+        ColorPreviewData? data = null;
+        await Ui.RunAsync(async () => data = await load());
+        _loading = false;
+        if (data is null) return;
+        _data = data;
+        _rows = data.Rows.ToDictionary(r => r.Color);
+        _needAttach = true;
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_needAttach || _data is null) return;
+        _needAttach = false;
+        await JS.InvokeVoidAsync("jwColorPreview.attach", _canvas, _data.Drawing);
+        // 最初は先頭（梁輪郭線）を選択しておく
+        if (_assign.Count > 0) await SelectSetting(0);
+        else if (_data.Rows.Count > 0) await SelectColor(_data.Rows[0].Color);
+        StateHasChanged();
+    }
+
+    private async Task SelectSetting(int i)
+    {
+        _selSetting = i;
+        _target = i; // 割り当て先をこの設定項目にする
+        _selColor = _assign[i].Color; // 線色の一覧も同じ色に合わせる
+        await HighlightAsync(_assign[i].Color);
+    }
+
+    private async Task SelectColor(int c)
+    {
+        _selColor = c; // 割り当て先（設定項目の選択）はそのまま
+        await HighlightAsync(c);
+    }
+
+    private Task HighlightAsync(int color) => JS.InvokeVoidAsync("jwColorPreview.highlight", _canvas, color).AsTask();
+
+    private void AssignSelected(int c)
+    {
+        _selColor = c;
+        if (!AllowAssign || !CanAssign) return;
+        _assign[_target] = _assign[_target] with { Color = c };
+    }
+
+    private async Task Revert(int i)
+    {
+        _assign[i] = _assign[i] with { Color = _original[_assign[i].Setting] };
+        await SelectSetting(i);
+    }
+
+    private async Task CancelAsync()
+    {
+        if (AllowAssign && Changes.Count > 0)
+        {
+            var ok = await Dialogs.ShowMessageBoxAsync(L["確認"], L["割り当ての変更を破棄して閉じますか？"].Value, yesText: L["破棄して閉じる"], cancelText: L["キャンセル"]);
+            if (ok != true) return;
+        }
+        MudDialog.Cancel();
+    }
+
+    private JwwColorStats.ColorRow? RowOf(int color) => _rows.GetValueOrDefault(color);
+
+    private static bool IsAssignable(int c) => c is >= MinAssignable and <= MaxAssignable;
+
+    private string Describe(JwwColorStats.ColorRow r)
+    {
+        var parts = new List<string>();
+        if (r.Lines > 0) parts.Add($"{L["線"]} {r.Lines:N0}");
+        if (r.Solids > 0) parts.Add($"{L["ソリッド"]} {r.Solids:N0}");
+        if (r.Texts > 0) parts.Add($"{L["文字"]} {r.Texts:N0}");
+        return string.Join("・", parts);
+    }
+
+    private static string RowClass(bool selected, string? extra) => (selected ? "jw-cp-sel " : "") + (extra ?? "");
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("jwColorPreview.detach", _canvas); }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { }
+    }
+}

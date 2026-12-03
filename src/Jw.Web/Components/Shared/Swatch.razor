@@ -1,0 +1,17 @@
+@* JW_CAD 線色 lc の見本（-1 = 未設定は表示しない） *@
+@if (Color >= 0)
+{
+    <span class="jw-pen-swatch" style="background:@Of(Color)"></span>
+}
+
+@code {
+    [Parameter] public int Color { get; set; }
+
+    /// <summary>JW_CAD 標準線色（1～9）のおおよその表示色。見分けるためだけに使う。</summary>
+    public static string Of(int n) => n switch
+    {
+        1 => "#00ffff", 2 => "#000000", 3 => "#00ff00", 4 => "#ffff00", 5 => "#ff00ff",
+        6 => "#0000ff", 7 => "#00a000", 8 => "#ff0000", 9 => "#808080",
+        _ => "#d0d4da",
+    };
+}

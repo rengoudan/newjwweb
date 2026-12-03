@@ -1,4 +1,4 @@
-:root {
+﻿:root {
     --jw-primary: #1d6fd8;
     --jw-primary-dark: #1557ab;
     --jw-primary-soft: #e8f1fc;
@@ -774,6 +774,23 @@ html, body {
     overflow: auto;
 }
 
+/* 自動解析の過程の表示（用途の状態と、縮図の強調） */
+.jw-live { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+.jw-live-roles { flex: 0 0 260px; max-width: 100%; }
+.jw-live-canvas-box { flex: 1 1 360px; min-width: 0; }
+.jw-live .jw-cp-canvas { width: 100%; height: 340px; display: block; }
+
+/* 自動解析の過程（推定・試行の経過） */
+.jw-parse-log {
+    border: 1px solid var(--jw-line);
+    border-radius: 8px;
+    padding: 6px 10px;
+    max-height: 200px;
+    overflow: auto;
+    font-size: .82rem;
+    line-height: 1.5;
+}
+
 .jw-step-line {
     display: flex;
     align-items: center;
@@ -874,6 +891,427 @@ html, body {
     vector-effect: non-scaling-stroke;
 }
 
+/* 旧版のレイヤー：補助線・下階柱・継手記号・寸法・下階の B/BG */
+.jw-sv-fuzhu {
+    stroke: #9ca3af;
+    stroke-dasharray: 6 3;
+    stroke-width: .5;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+}
+
+.jw-sv-downpillar {
+    stroke: #2563eb;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+}
+
+.jw-sv-cutting {
+    fill: rgba(147, 51, 234, .55);
+    stroke: #7e22ce;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+}
+
+.jw-sv-dim {
+    stroke: #6b7280;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+}
+
+.jw-sv-dimdot {
+    fill: #6b7280;
+    pointer-events: none;
+}
+
+.jw-sv-dimtext {
+    fill: #374151;
+    font-family: var(--jw-font);
+    pointer-events: none;
+}
+
+.jw-sv-downb {
+    fill: none;
+    stroke: #1a9d5a;
+    stroke-dasharray: 3 2;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+
+.jw-sv-downbg {
+    fill: none;
+    stroke: #8b5cf6;
+    stroke-dasharray: 3 2;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+
+.jw-sv-bbgtext {
+    fill: #b45309;
+    pointer-events: none;
+}
+
+.jw-preview {
+    position: relative;
+}
+
+/* 範囲選択（旧版 JwShowBeams.RangeSelect の色 0,230,160） */
+.jw-preview-svg:focus {
+    outline: none;
+}
+
+.jw-preview-svg.jw-range-on {
+    cursor: crosshair;
+}
+
+.jw-preview-svg .jw-sv-beam.jw-sv-range {
+    fill: rgba(0, 230, 160, 0.35);
+    stroke: #00e6a0;
+    stroke-width: calc(var(--jw-px, 1) * 2.5px);
+}
+
+.jw-preview-svg .jw-sv-rubber {
+    fill: rgba(0, 230, 160, 0.15);
+    stroke: #00e6a0;
+    pointer-events: none;
+}
+
+.jw-range-hint {
+    position: absolute;
+    top: 56px;
+    left: 10px;
+    z-index: 2;
+    padding: 4px 8px;
+    border: 1.5px solid #00e6a0;
+    border-radius: 4px;
+    background: rgba(25, 25, 25, 0.88);
+    color: #00e6a0;
+    font-size: 12px;
+    font-weight: bold;
+    pointer-events: none;
+}
+
+/* 図面の画面は暗い背景（旧版 WinForms の JwShowBeams.BackColor = Black と同じ）。
+   線・文字は背景に埋もれないよう明るい色にし、カーソルは白地に黒縁の十字にして背景と区別する。 */
+.jw-preview-svg {
+    background: #111418;
+}
+
+.jw-preview-svg.jw-range-on {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M12 1v22M1 12h22' stroke='%23000' stroke-width='3.5'/%3E%3Cpath d='M12 1v22M1 12h22' stroke='%23fff' stroke-width='1.5'/%3E%3C/svg%3E") 12 12, crosshair;
+}
+
+.jw-preview-svg .jw-sv-beam {
+    fill: rgba(77, 163, 255, 0.25);
+    stroke: #4da3ff;
+}
+
+.jw-preview-svg .jw-sv-beam:hover {
+    fill: rgba(77, 163, 255, 0.45);
+}
+
+.jw-preview-svg .jw-sv-warn {
+    fill: rgba(255, 176, 32, 0.35);
+    stroke: #ffb020;
+}
+
+.jw-preview-svg .jw-sv-sel {
+    fill: rgba(255, 92, 92, 0.4);
+    stroke: #ff5c5c;
+}
+
+.jw-preview-svg .jw-sv-pillar {
+    fill: rgba(156, 163, 175, 0.5);
+}
+
+.jw-preview-svg .jw-sv-hole {
+    fill: #e5e7eb;
+}
+
+.jw-preview-svg .jw-sv-b,
+.jw-preview-svg .jw-sv-downb {
+    stroke: #34d399;
+}
+
+.jw-preview-svg .jw-sv-bg,
+.jw-preview-svg .jw-sv-downbg {
+    stroke: #a78bfa;
+}
+
+.jw-preview-svg .jw-sv-fuzhu {
+    stroke: #6b7280;
+}
+
+.jw-preview-svg .jw-sv-downpillar {
+    stroke: #60a5fa;
+}
+
+.jw-preview-svg .jw-sv-cutting {
+    fill: rgba(192, 132, 252, 0.55);
+    stroke: #c084fc;
+}
+
+.jw-preview-svg .jw-sv-dim {
+    stroke: #9ca3af;
+}
+
+.jw-preview-svg .jw-sv-dimdot {
+    fill: #9ca3af;
+}
+
+.jw-preview-svg .jw-sv-dimtext {
+    fill: #e5e7eb;
+}
+
+.jw-preview-svg .jw-sv-bbgtext {
+    fill: #fbbf24;
+}
+
+.jw-preview-svg .jw-sv-label {
+    fill: #e5e7eb;
+}
+
+.jw-preview-svg .jw-sv-label-sel {
+    fill: #ff8a8a;
+}
+
+.jw-preview-svg .jw-sv-need-only {
+    stroke: #ff5c5c;
+}
+
+.jw-preview-svg .jw-sv-brace {
+    stroke: #ff5c5c;
+}
+
+.jw-preview-svg .jw-sv-drawing {
+    stroke: #6b7280;
+}
+
+.jw-gongqu-legend {
+    position: absolute;
+    top: 56px;
+    right: 14px;
+    z-index: 10;
+    min-width: 150px;
+    padding: 8px 10px;
+    background: rgba(30, 30, 30, .88);
+    color: #fff;
+    border-radius: 6px;
+    font-size: .78rem;
+}
+
+.jw-gongqu-title {
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+
+.jw-gongqu-row i {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    margin-right: 6px;
+    vertical-align: middle;
+    border-radius: 2px;
+}
+
+/* 梁にカーソルを置いたときに対応する寸法（旧版 DimHoverColor） */
+.jw-sv-dim-hot {
+    stroke: #78c8ff;
+    stroke-width: 2;
+}
+
+.jw-sv-dimtext-hot {
+    fill: #78c8ff;
+    font-weight: 700;
+}
+
+.jw-sv-length {
+    fill: #fff;
+    stroke: #1f2937;
+    stroke-width: .3;
+    paint-order: stroke;
+    pointer-events: none;
+}
+
+/* 倍率が低いときは補足の文字（ブレースの長さ・B 番号）を隠す（旧版 ShowDetailText） */
+.jw-preview-svg[data-detail="off"] .jw-detail {
+    display: none;
+}
+
+/* 梁 1 本のプレビュー（旧版 NewJwBeamForm の図：背景は黒） */
+.jw-beampv {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+}
+
+.jw-beampv-svg {
+    width: 100%;
+    height: 55vh;
+    background: #000;
+    border-radius: 4px;
+}
+
+.jw-beampv-line {
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.jw-beampv-dash {
+    stroke-dasharray: 6 3 1 3;
+}
+
+.jw-beampv-text {
+    font-family: monospace;
+    font-weight: 700;
+}
+
+.jw-beampv-info {
+    font-size: .85rem;
+    line-height: 1.6;
+}
+
+/* 梁の情報カード（旧版 DrawInfoCard） */
+.jw-infocard {
+    position: fixed;
+    z-index: 60;
+    pointer-events: none;
+    min-width: 220px;
+    padding: 6px 10px 8px;
+    background: rgba(25, 25, 25, .9);
+    color: #fff;
+    border: 1px solid #78c8ff;
+    border-radius: 4px;
+    font-size: .8rem;
+    line-height: 1.5;
+}
+
+.jw-infocard-code {
+    font-size: .95rem;
+    font-weight: 700;
+}
+
+.jw-infocard .jw-sub {
+    color: #d1d5db;
+}
+
+.jw-infocard-warn {
+    color: #ff6e6e;
+}
+
+/* 要確認の梁だけを表示中（梁レイヤーはオフ）：赤い破線の枠 */
+.jw-sv-need-only {
+    fill: none;
+    stroke: #d93b3b;
+    stroke-dasharray: 4 2;
+    vector-effect: non-scaling-stroke;
+}
+
+.jw-preview-status {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 4px 12px;
+    font-size: .76rem;
+    color: var(--jw-muted);
+    border-top: 1px solid var(--jw-line);
+    background: #f3f9ff;
+}
+
+.jw-status-message {
+    color: var(--jw-text, #1f2937);
+}
+
+.jw-layer-menu {
+    position: relative;
+}
+
+    .jw-layer-menu > summary {
+        list-style: none;
+        cursor: pointer;
+        padding: 3px 10px;
+        border: 1px solid #50a0ff;
+        border-radius: 4px;
+        color: #50a0ff;
+        font-size: .8rem;
+        user-select: none;
+    }
+
+        .jw-layer-menu > summary::-webkit-details-marker {
+            display: none;
+        }
+
+.jw-layer-list {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 4px);
+    left: 0;
+    min-width: 200px;
+    padding: 8px 10px;
+    background: #fff;
+    border: 1px solid var(--jw-line);
+    border-radius: 6px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .15);
+}
+
+.jw-layer-group {
+    margin-top: 6px;
+    font-size: .72rem;
+    font-weight: 700;
+    color: var(--jw-muted);
+}
+
+.jw-layer-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    font-size: .82rem;
+    cursor: pointer;
+}
+
+.jw-layer-reset {
+    margin-top: 8px;
+    font-size: .78rem;
+    color: #50a0ff;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 0;
+}
+
+.jw-search-input {
+    width: 150px;
+    padding: 3px 8px;
+    font-size: .82rem;
+    border: 1px solid var(--jw-line);
+    border-radius: 4px;
+}
+
+.jw-need-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: .8rem;
+}
+
+.jw-need-count {
+    color: #2e7d32;
+    margin-right: 4px;
+}
+
+.jw-need-on {
+    color: #b71c1c;
+    font-weight: 700;
+}
+
+.jw-zoom-tools {
+    display: inline-flex;
+    align-items: center;
+}
+
 .jw-sv-brace {
     stroke: #d93b3b;
     stroke-dasharray: 4 2;
@@ -920,6 +1358,28 @@ html, body {
 .jw-lg-b { border: 2px solid #1a9d5a; border-radius: 50% !important; }
 .jw-lg-bg { border: 2px solid #8b5cf6; border-radius: 50% !important; }
 .jw-lg-brace { border-top: 2px dashed #d93b3b; height: 0 !important; border-radius: 0 !important; }
+.jw-lg-drawing { border-top: 2px solid #b8bec8; height: 0 !important; border-radius: 0 !important; }
+
+/* 元の図面（下絵）：解析結果の下に薄い灰色で描く */
+.jw-sv-drawing {
+    fill: none;
+    stroke: #b8bec8;
+    stroke-width: .7;
+    pointer-events: none;
+}
+
+/* 取り込み画面のプレビュー（ダイアログ内なので少し低め） */
+.jw-import-preview {
+    margin-top: 12px;
+    border: 1px solid var(--jw-line);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+    .jw-import-preview .jw-preview-svg {
+        height: 56vh;
+        min-height: 360px;
+    }
 
 .jw-kpi-row {
     display: grid;
@@ -1015,3 +1475,32 @@ a.jw-kpi:hover {
 .jw-3d-hover { bottom: 10px; left: 10px; max-width: 70%; background: rgba(255,255,224,.95); pointer-events: none; }
 .jw-3d-bad { color: #d32f2f; }
 .jw-3d-csv { margin: 0; padding: 12px 16px; height: min(70vh, 640px); overflow: auto; font-size: 12px; background: #fafafa; }
+
+/* 色分布の確認（ColorPreviewDialog） */
+.jw-cp-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 36px; margin-bottom: 4px; }
+.jw-cp-body { display: flex; gap: 14px; margin-top: 8px; align-items: stretch; }
+.jw-cp-left { flex: 0 0 560px; max-width: 48%; display: flex; flex-direction: column; min-width: 0; }
+.jw-cp-right { flex: 1 1 auto; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.jw-cp-canvas { width: 100%; height: 62vh; min-height: 420px; border: 1px solid var(--mud-palette-lines-default); background: #fff; cursor: grab; touch-action: none; }
+.jw-cp-canvas:active { cursor: grabbing; }
+.jw-cp-caption { font-weight: 700; font-size: .85rem; margin: 6px 0 4px; }
+.jw-cp-scroll { flex: 1 1 auto; max-height: 34vh; overflow: auto; border: 1px solid var(--mud-palette-lines-default); }
+.jw-cp-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.jw-cp-table th, .jw-cp-table td { padding: 3px 8px; border-bottom: 1px solid var(--mud-palette-lines-default); white-space: nowrap; text-align: left; }
+.jw-cp-table th { position: sticky; top: 0; background: var(--mud-palette-background-gray); font-weight: 600; z-index: 1; }
+.jw-cp-table .num { text-align: right; }
+.jw-cp-table tbody tr { cursor: pointer; user-select: none; }
+.jw-cp-table tbody tr:hover { background: var(--mud-palette-action-default-hover); }
+.jw-cp-table tbody tr.jw-cp-sel { background: var(--mud-palette-primary-hover); }
+.jw-cp-table .jw-cp-act { width: 32px; padding: 0 2px; }
+.jw-cp-changed { color: var(--mud-palette-primary); font-weight: 700; }
+.jw-cp-bad { color: var(--mud-palette-error); }
+.jw-cp-gray { color: var(--mud-palette-text-disabled); }
+.jw-cp-used { font-weight: 700; }
+.jw-cp-assign { display: flex; align-items: center; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.jw-cp-target-box { flex: 0 0 190px; width: 190px; }
+.jw-cp-target { margin: 0 !important; }
+.jw-cp-status { color: var(--mud-palette-primary); font-size: .82rem; padding-left: 8px; }
+.jw-cp-red { color: #e61e1e; }
+.jw-cp-grey { color: #c8c8c8; }
+@media (max-width: 1100px) { .jw-cp-body { flex-direction: column; } .jw-cp-left { max-width: none; flex: none; } }

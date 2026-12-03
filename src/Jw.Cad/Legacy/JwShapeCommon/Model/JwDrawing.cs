@@ -34,7 +34,10 @@ namespace JwShapeCommon
         public LianjieParsingMethod LianjieParsingMethod { get; init; } = LianjieParsingMethod.OnBeam;
         public PillarDrawingMethod PillarDrawingMethod { get; init; } = PillarDrawingMethod.Shape;
         public PillarDrawingMethod SpliteDrawingMethod { get; init; } = PillarDrawingMethod.Shape;
-        public KPillarType Ktype { get; init; } = KPillarType.A900;
+        /// <summary>K 柱の型（900／910）。InferKPillarType が有効な解析では、柱の識別後に図面から判定した値で置き換える。</summary>
+        public KPillarType Ktype { get; set; } = KPillarType.A900;
+        /// <summary>自動解析時 true：柱の識別後に K 柱の間隔から Ktype を判定する（旧版 JwFileConsts.KtypeAuto）。</summary>
+        public bool InferKPillarType { get; init; }
         public LianjieCompentType LjCompentType { get; init; } = LianjieCompentType.BR8;
         /// <summary>最少打孔策略。</summary>
         public bool MinimalStrategy { get; init; }

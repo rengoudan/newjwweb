@@ -42,30 +42,57 @@ internal sealed class ParseJobRunner(IOptions<ParseOptionsConfig> options, ILogg
         var workers = Enumerable.Range(0, Math.Max(1, options.Value.MaxConcurrency))
             .Select(_ => Task.Run(() => WorkerAsync(stoppingToken), stoppingToken)).ToList();
         workers.Add(CleanupAsync(stoppingToken));
-        await Task.WhenAll(workers);
+        try
+        {
+            await Task.WhenAll(workers);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // ホスト停止（デバッグ停止・Ctrl+C 等）による正常な終了。例外として扱わない。
+        }
     }
 
     private async Task WorkerAsync(CancellationToken ct)
     {
-        await foreach (var job in _queue.Reader.ReadAllAsync(ct))
+        try
         {
-            if (!_jobs.ContainsKey(job.Id)) continue; // 開始前に破棄された
-            job.MarkRunning();
-            try
+            await foreach (var job in _queue.Reader.ReadAllAsync(ct))
             {
-                var progress = new InlineProgress<ParseStepInfo>(job.ReportStep);
-                var result = FloorParser.Parse(job.FilePath, job.FloorName, job.Options, progress, logger);
-                job.Complete(result);
-                logger.LogInformation("図面解析完了 {File} 梁 {Beams} 柱 {Pillars} {Ms}ms",
-                    job.FileName, result.Beams.Count, result.Pillars.Count, result.ElapsedMs);
+                if (!_jobs.ContainsKey(job.Id)) continue; // 開始前に破棄された
+                job.MarkRunning();
+                try
+                {
+                    FloorParseResult result;
+                    if (job.AutoParse)
+                    {
+                        // 自動解析：推定・試行の過程を job.Log に、解析の手順を job.Steps に出しながら解析する
+                        var outcome = AutoParser.Run(job.FilePath, job.FloorName, job.Options,
+                            styles: job.StyleCandidates, customerId: job.CustomerId,
+                            onStep: job.ReportStep, onEvent: job.ReportAutoEvent, logger: logger);
+                        job.SetAutoResult(outcome.Summary, outcome.Warn, outcome.Fingerprint, outcome.Chosen, outcome.Trials);
+                        result = outcome.Result;
+                    }
+                    else
+                    {
+                        var progress = new InlineProgress<ParseStepInfo>(job.ReportStep);
+                        result = FloorParser.Parse(job.FilePath, job.FloorName, job.Options, progress, logger);
+                    }
+                    job.Complete(result);
+                    logger.LogInformation("図面解析完了 {File} 梁 {Beams} 柱 {Pillars} {Ms}ms",
+                        job.FileName, result.Beams.Count, result.Pillars.Count, result.ElapsedMs);
+                }
+                catch (Exception ex)
+                {
+                    // ParseStepException は「どの手順で失敗したか」を含む日本語メッセージ
+                    var message = ex is ParseStepException ? ex.Message : $"図面の解析に失敗しました：{ex.Message}";
+                    logger.LogWarning(ex, "図面解析失敗 {File}", job.FileName);
+                    job.Fail(message);
+                }
             }
-            catch (Exception ex)
-            {
-                // ParseStepException は「どの手順で失敗したか」を含む日本語メッセージ
-                var message = ex is ParseStepException ? ex.Message : $"図面の解析に失敗しました：{ex.Message}";
-                logger.LogWarning(ex, "図面解析失敗 {File}", job.FileName);
-                job.Fail(message);
-            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // 停止要求による終了。ワーカーを正常に抜ける。
         }
     }
 

@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddScoped<AuditQueryService>();
         services.AddScoped<CustomerService>();
         services.AddScoped<CustomerParseSettingService>();
+        services.AddScoped<ColorPreviewService>();
         services.AddScoped<Projects.ProjectService>();
         services.AddScoped<Materials.MaterialService>();
         services.AddScoped<Budgets.BudgetService>();

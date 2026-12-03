@@ -1,0 +1,121 @@
+@using System.Globalization
+@using Jw.Application.Floors
+@using Jw.Cad.Export
+@using Jw.Web.Components.Pages.Floors
+@inject ExportService Exports
+@inject FloorService Service
+@inject UiRunner Ui
+
+@* 梁 1 本のプレビュー（旧版 NewJwBeamForm「梁閲覧」）。図は旧版 SingleBeamShow と同じ線・円・文字、情報と CSV は旧版の画面と同じ。 *@
+<MudDialog ContentClass="pa-0">
+    <DialogContent>
+        @if (_d is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudTabs Elevation="0" TabPanelsClass="pa-0">
+                <MudTabPanel Text="@L["図"]">
+                    <div class="jw-beampv">
+                        <svg class="jw-beampv-svg" viewBox="@ViewBox" preserveAspectRatio="xMidYMid meet">
+                            <g transform="scale(1,-1)">
+                                @foreach (var l in _d.Lines)
+                                {
+                                    <line x1="@F(l.X1)" y1="@F(l.Y1)" x2="@F(l.X2)" y2="@F(l.Y2)" stroke="@ColorOf(l.Color)"
+                                          class="jw-beampv-line @(l.Dashed ? "jw-beampv-dash" : "")" />
+                                }
+                                @foreach (var c in _d.Circles)
+                                {
+                                    @if (c.Radius > 0)
+                                    {
+                                        <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(c.Radius)" fill="none" stroke="@ColorOf(c.Color)" class="jw-beampv-line" />
+                                    }
+                                    else
+                                    {
+                                        <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(Dot)" fill="@ColorOf(c.Color)" />
+                                    }
+                                }
+                            </g>
+                            @foreach (var t in _d.Texts)
+                            {
+                                <g><text x="@F(t.X)" y="@F(-t.Y)" font-size="@F(TextSize)" fill="#ffffff" class="jw-beampv-text"
+                                      text-anchor="middle" dominant-baseline="middle">@t.Text</text></g>
+                            }
+                        </svg>
+                        <div class="jw-beampv-info">
+                            <div><b>@_d.BeamCode</b>　@L["階"] @_d.FloorName　@L["工区"] @(_d.GongQu == "" ? L["未設定"].Value : _d.GongQu)</div>
+                            <div>@L["長さ"] @_d.Length.ToString("#,0") mm　@L["端部"] @_d.Ends　@L["穴"] @_d.Holes</div>
+                            <div class="jw-sub">CSV @(_d.HasCsv ? "○" : L["対象外"].Value)</div>
+                            @if (_d.Holes == 0)
+                            {
+                                <div class="jw-3d-bad">⚠ @L["要確認（穴なし）"]</div>
+                            }
+                        </div>
+                    </div>
+                </MudTabPanel>
+                <MudTabPanel Text="CSV">
+                    <pre class="jw-3d-csv">@(_d.Csv ?? L["CSV 対象外の梁です。"].Value)</pre>
+                </MudTabPanel>
+                <MudTabPanel Text="@L["操作"]">
+                    @if (_row is not null)
+                    {
+                        <div class="jw-beampv">
+                            <BeamEditForm FloorId="FloorId" Beam="_row" OnSaved="ReloadAsync" />
+                        </div>
+                    }
+                </MudTabPanel>
+            </MudTabs>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Close()">@L["閉じる"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter, EditorRequired] public Guid FloorId { get; set; }
+    [Parameter, EditorRequired] public string BeamId { get; set; } = "";
+
+    private BeamPreviewDrawing? _d;
+    private BeamRow? _row;
+
+    protected override async Task OnInitializedAsync() =>
+        await Ui.RunAsync(async () =>
+        {
+            _d = await Exports.GetBeamPreviewAsync(FloorId, BeamId);
+            await LoadRowAsync();
+        });
+
+    /// <summary>操作で保存したあと、図と梁の情報を読み直す（G 端の位置・CSV の変更を図に出す）。</summary>
+    private async Task ReloadAsync() =>
+        await Ui.RunAsync(async () =>
+        {
+            _d = await Exports.GetBeamPreviewAsync(FloorId, BeamId);
+            await LoadRowAsync();
+        });
+
+    private async Task LoadRowAsync()
+    {
+        var wb = await Service.GetWorkbenchAsync(FloorId);
+        _row = wb.Beams.FirstOrDefault(b => b.Id == BeamId);
+    }
+
+    /// <summary>図の範囲（旧版 SingleBeamShow と同じ、Y は上向きなので反転して描く）。</summary>
+    private string ViewBox => _d is null ? "0 0 100 100"
+        : $"{F(_d.MinX)} {F(-_d.MaxY)} {F(_d.MaxX - _d.MinX)} {F(_d.MaxY - _d.MinY)}";
+
+    /// <summary>点の大きさと文字の大きさは図の大きさに合わせる（旧版は画面の px 固定）。</summary>
+    private double Dot => _d is null ? 1 : Math.Max(_d.MaxX - _d.MinX, _d.MaxY - _d.MinY) / 250;
+    private double TextSize => _d is null ? 10 : Math.Max(_d.MaxX - _d.MinX, _d.MaxY - _d.MinY) / 40;
+
+    private static string ColorOf(string name) => name switch
+    {
+        "cyan" => "#00ffff",
+        "yellow" => "#ffff00",
+        _ => "#ffffff",
+    };
+
+    private static string F(double v) => v.ToString("0.####", CultureInfo.InvariantCulture);
+}

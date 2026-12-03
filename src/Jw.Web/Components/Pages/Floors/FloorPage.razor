@@ -64,7 +64,7 @@ else
     <MudPaper Class="jw-card" Elevation="0">
         <MudTabs Elevation="0" ApplyEffectsToContainer="true" TabPanelsClass="pa-0" Border="false">
             <MudTabPanel Text="@L["図面"]">
-                <FloorPreview @ref="_preview" FloorId="Id" OnBeamSelected="OnBeamSelected" OnShow3D="Show3DAsync" />
+                <FloorPreview @ref="_preview" FloorId="Id" OnBeamSelected="OnBeamSelected" OnShow3D="Show3DAsync" OnChanged="LoadAsync" />
             </MudTabPanel>
             <MudTabPanel Text="@($"{L["梁"]} ({_wb.Beams.Count})")">
                 <div class="jw-toolbar">
@@ -213,7 +213,7 @@ else
 
     private async Task EditBeamAsync(BeamRow beam)
     {
-        var parameters = new DialogParameters<BeamDialog> { { x => x.Beam, beam } };
+        var parameters = new DialogParameters<BeamDialog> { { x => x.FloorId, Id }, { x => x.Beam, beam } };
         var dialog = await Dialogs.ShowAsync<BeamDialog>(string.Format(L["梁「{0}」を編集"], beam.BeamCode), parameters);
         if (await dialog.Result is { Canceled: false }) await LoadAsync();
     }

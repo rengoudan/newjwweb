@@ -371,6 +371,9 @@ namespace JwShapeCommon
                 Step("柱の識別", nameof(ParseSquareCreatePillar), ParseSquareCreatePillar, PillarSummary);//对处处理的pillar 精加工
             }
 
+            Step("K柱タイプの判定", nameof(InferKPillarType), InferKPillarType,
+                () => $"Ktype {(int)Drawing.Settings.Ktype}");
+
             Step("柱と梁の関係判定", nameof(judgePillarBeam), judgePillarBeam);
             //parsePillarBeam();
             Step("ブロック帰属の判定", nameof(panduanBlockGuishu), panduanBlockGuishu);
@@ -415,6 +418,50 @@ namespace JwShapeCommon
             Log.Info("解析完了 {Ms}ms beams={Beams} pillars={Pillars} file={File}",
                 total.ElapsedMilliseconds, Beams?.Count ?? 0, Pillars?.Count ?? 0, LogFileName);
         }
+
+        /// <summary>
+        /// 自動解析時、柱の識別後に K 柱の型（KPillarType）を判定する。
+        /// K 柱の 2 つの正方形の中心間距離 × 縮尺 が 900 か 910 になる。間隔（mm、整数に丸め）ごとに K 柱を数え、
+        /// 最も多い間隔を採用し、900/910 ちょうどでなければ誤差の小さい方とする。判定した値は Ktype と各 K 柱に反映する。
+        /// K 柱が無い図面、または自動判定が無効な解析では Ktype を変えない。（旧版 JwFileHandle.InferKPillarType の移植）
+        /// </summary>
+        private void InferKPillarType()
+        {
+            if (!Drawing.Settings.InferKPillarType || Pillars == null) return;
+
+            var spacings = Pillars
+                .Where(p => p.BaseType == PillarBaseType.KPillar && p.PointA != null && p.PointB != null)
+                .Select(p => Math.Round(Math.Sqrt(Math.Pow(p.PointB.X - p.PointA.X, 2) + Math.Pow(p.PointB.Y - p.PointA.Y, 2)) * Drawing.Scale, 0))
+                .Where(d => d > 0)
+                .ToList();
+            if (spacings.Count == 0)
+            {
+                Log.Debug("K柱なし Ktype は変更しない ({Ktype}) file={File}", (int)Drawing.Settings.Ktype, LogFileName);
+                return;
+            }
+
+            var groups = spacings.GroupBy(d => d)
+                .OrderByDescending(g => g.Count())
+                .ThenBy(g => NearestKType(g.Key).Error)
+                .ToList();
+            var (type, error) = NearestKType(groups[0].Key);
+            var before = Drawing.Settings.Ktype;
+            Drawing.Settings.Ktype = type;
+            foreach (var k in Pillars.Where(p => p.BaseType == PillarBaseType.KPillar))
+                k.kPillarType = type;
+
+            string detail = string.Join(", ", groups.Select(g => $"{g.Key}×{g.Count()}"));
+            Log.Info("K柱タイプ判定 {Type} (間隔 {Spacing} 誤差 {Error}) 内訳 [{Detail}] 変更前 {Before} file={File}",
+                (int)type, groups[0].Key, error, detail, (int)before, LogFileName);
+            SendMsg($"K柱タイプ：{(int)type}（K柱間隔 {groups[0].Key}mm が {groups[0].Count()}/{spacings.Count} 本）");
+        }
+
+        /// <summary>間隔（mm）に最も近い KPillarType と、その誤差。</summary>
+        private static (KPillarType Type, double Error) NearestKType(double spacing) =>
+            Enum.GetValues<KPillarType>()
+                .Select(t => (Type: t, Error: Math.Abs(spacing - (int)t)))
+                .OrderBy(t => t.Error)
+                .First();
 
         int nownumber = -1;
 

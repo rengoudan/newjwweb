@@ -1,0 +1,122 @@
+@using Jw.Application.Customers
+@using Jw.Application.Floors
+@using JwShapeCommon.ColorInference
+@implements IAsyncDisposable
+@inject FloorImportService Service
+@inject IJSRuntime JS
+
+@*
+    自動解析の過程の表示（旧版 AutoParseLiveView の Web 版）。解析中の図面を線色ごとに縮図にし、
+    今試している線色を赤で強調する。右には用途ごとの状態（推定・試行中・採用・なし）。
+    解析の進捗は ParseJob.Changed で受け取る（UI スレッドへは InvokeAsync で戻す）。
+*@
+<div class="jw-live">
+    <div class="jw-live-roles">
+        <table class="jw-cp-table">
+            <thead><tr><th>@L["用途"]</th><th>@L["状態"]</th></tr></thead>
+            <tbody>
+                @foreach (var role in Roles)
+                {
+                    var state = _states.GetValueOrDefault(role);
+                    <tr class="@(state is not null && state.StartsWith("試行中") ? "jw-cp-sel" : null)">
+                        <td>@role</td>
+                        <td>@(state ?? L["待機"].Value)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    <div class="jw-live-canvas-box">
+        @if (_failed)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">@L["図面の縮図を表示できませんでした（解析は続けます）。"]</MudAlert>
+        }
+        else if (_drawing is null)
+        {
+            <span class="jw-sub">@L["図面を読み込んでいます…"]</span>
+        }
+        <canvas @ref="_canvas" class="jw-cp-canvas"></canvas>
+        <div class="jw-sub">
+            <span class="jw-cp-red">■</span> @L["今試している線色"]　<span class="jw-cp-grey">■</span> @L["その他の線色"]
+            @L["ホイール：拡大縮小／ドラッグ：移動／ダブルクリック：全体表示"]
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ParseJob Job { get; set; } = default!;
+
+    private static readonly string[] Roles =
+    [
+        ColorRoles.Beam, ColorRoles.Pillar, ColorRoles.Cutting, ColorRoles.DownPillar, ColorRoles.Lianjie,
+    ];
+
+    private ElementReference _canvas;
+    private ColorPreviewDrawing? _drawing;
+    private bool _loadStarted, _attached, _failed, _disposed;
+    private int _liveColor = -1;
+    private IReadOnlyDictionary<string, string> _states = new Dictionary<string, string>();
+    private ParseJob? _subscribed;
+
+    protected override void OnParametersSet()
+    {
+        if (ReferenceEquals(_subscribed, Job)) return;
+        if (_subscribed is not null) _subscribed.Changed -= OnJobChanged;
+        _subscribed = Job;
+        Job.Changed += OnJobChanged;
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        _states = Job.RoleStates;
+        _liveColor = Job.LiveColor;
+    }
+
+    private void OnJobChanged() => InvokeAsync(async () =>
+    {
+        if (_disposed) return;
+        int before = _liveColor;
+        Refresh();
+        StateHasChanged();
+        // 縮図の強調は色が変わったときだけ更新する
+        if (_attached && _liveColor != before)
+            await JS.InvokeVoidAsync("jwColorPreview.highlight", _canvas, _liveColor);
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_loadStarted)
+        {
+            _loadStarted = true;
+            try
+            {
+                _drawing = await Service.GetJobDrawingAsync(Job.Id);
+            }
+            catch (Exception)
+            {
+                _failed = true;
+            }
+            StateHasChanged();
+            return;
+        }
+        if (_drawing is not null && !_attached)
+        {
+            _attached = true;
+            await JS.InvokeVoidAsync("jwColorPreview.attach", _canvas, _drawing);
+            if (_liveColor >= 0) await JS.InvokeVoidAsync("jwColorPreview.highlight", _canvas, _liveColor);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_subscribed is not null) _subscribed.Changed -= OnJobChanged;
+        if (_attached)
+        {
+            try { await JS.InvokeVoidAsync("jwColorPreview.detach", _canvas); }
+            catch (JSDisconnectedException) { }
+            catch (InvalidOperationException) { }
+        }
+    }
+}

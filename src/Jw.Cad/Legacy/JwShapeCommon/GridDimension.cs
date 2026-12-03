@@ -1,4 +1,5 @@
 using System.Globalization;
+using JwCore;
 
 namespace JwShapeCommon
 {
@@ -34,5 +35,63 @@ namespace JwShapeCommon
 
         /// <summary>同じ線とみなす許容差（図面座標。実寸 1mm）。</summary>
         public static double Tolerance(double scale) => 1.0 / (scale > 0 ? scale : 1);
+
+        // ───────────── 梁の芯芯寸法（プレビュー・jww 出力で共通の段の分け方：旧版 jwtest GridDimension） ─────────────
+
+        /// <summary>梁 1 本の芯芯情報（図面座標）：Center＝中心線（水平＝Y、垂直＝X）、Start/End＝芯芯の両端。</summary>
+        public readonly record struct BeamSpan(BeamDirectionType Dir, double Center, double Start, double End);
+
+        /// <summary>1 段分：同じ中心線の梁の芯芯（Start 昇順）。</summary>
+        public sealed record Layer(double CenterLine, List<(double Start, double End)> Spans);
+
+        /// <summary>同じ中心線の梁ごとに 1 段にまとめる（CenterLine 昇順）。同じ芯芯の梁（重なり）は 1 つにまとめる。</summary>
+        public static List<Layer> Layers(IEnumerable<BeamSpan> beams, BeamDirectionType dir, double tol)
+        {
+            var layers = new List<Layer>();
+            foreach (var b in beams.Where(b => b.Dir == dir).OrderBy(b => b.Center))
+            {
+                double s = Math.Min(b.Start, b.End), e = Math.Max(b.Start, b.End);
+                if (e - s <= tol) continue;
+                if (layers.Count == 0 || Math.Abs(layers[^1].CenterLine - b.Center) > tol)
+                    layers.Add(new Layer(b.Center, new List<(double, double)>()));
+                var spans = layers[^1].Spans;
+                if (!spans.Any(p => Math.Abs(p.Start - s) <= tol && Math.Abs(p.End - e) <= tol))
+                    spans.Add((s, e));
+            }
+            foreach (var l in layers) l.Spans.Sort((x, y) => x.Start.CompareTo(y.Start));
+            return layers;
+        }
+
+        /// <summary>
+        /// 中心線の中間値（最小と最大の中央）で 2 つに分ける。High＝中間値以上（水平梁は上側、垂直梁は右側）、
+        /// Low＝未満（下側・左側）。同じ方向の中で起点・終点が同じ寸法は 1 つだけ残す。空になった段は詰める。
+        /// </summary>
+        public static (List<Layer> High, List<Layer> Low) SplitLayers(IEnumerable<BeamSpan> beams, BeamDirectionType dir, double tol)
+        {
+            var layers = Layers(beams, dir, tol);
+            if (layers.Count == 0) return (layers, new());
+            double mid = (layers[0].CenterLine + layers[^1].CenterLine) / 2;
+            var high = layers.Where(l => l.CenterLine >= mid - tol).ToList();
+            var low = layers.Where(l => l.CenterLine < mid - tol).OrderByDescending(l => l.CenterLine).ToList();
+
+            var seen = new List<(double Start, double End)>();
+            List<Layer> Dedup(List<Layer> side)
+            {
+                var result = new List<Layer>();
+                foreach (var l in side)
+                {
+                    var spans = new List<(double Start, double End)>();
+                    foreach (var p in l.Spans)
+                    {
+                        if (seen.Any(q => Math.Abs(q.Start - p.Start) <= tol && Math.Abs(q.End - p.End) <= tol)) continue;
+                        seen.Add(p);
+                        spans.Add(p);
+                    }
+                    if (spans.Count > 0) result.Add(new Layer(l.CenterLine, spans));
+                }
+                return result;
+            }
+            return (Dedup(high), Dedup(low));
+        }
     }
 }

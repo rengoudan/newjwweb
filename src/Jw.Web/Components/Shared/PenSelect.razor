@@ -6,9 +6,9 @@
     @foreach (var n in JwPen.Numbers)
     {
         <MudSelectItem T="int" Value="n">
-            @if (Kind == PenKind.Color && n >= 0)
+            @if (Kind == PenKind.Color)
             {
-                <span class="jw-pen-swatch" style="background:@SwatchOf(n)"></span>
+                <Swatch Color="n" />
             }
             @(Kind == PenKind.Color ? JwPen.ColorName(n) : JwPen.StyleName(n))
         </MudSelectItem>
@@ -22,12 +22,4 @@
     [Parameter] public int Value { get; set; }
     [Parameter] public EventCallback<int> ValueChanged { get; set; }
     [Parameter] public string? Label { get; set; }
-
-    // JW_CAD 标准线色（1～9）的大致显示色，仅用于辨认
-    private static string SwatchOf(int n) => n switch
-    {
-        1 => "#00ffff", 2 => "#000000", 3 => "#00ff00", 4 => "#ffff00", 5 => "#ff00ff",
-        6 => "#0000ff", 7 => "#00a000", 8 => "#ff0000", 9 => "#808080",
-        _ => "#d0d4da",
-    };
 }
