@@ -1021,7 +1021,11 @@ html, body {
 }
 
 .jw-preview-svg .jw-sv-pillar {
-    fill: rgba(156, 163, 175, 0.5);
+    fill: rgba(250, 204, 21, 0.55);
+    stroke: #facc15;
+    /* 線幅は梁と同じ（画面基準・極細）。指定しないと既定の 1 が図面単位（=100mm）になり、柱が梁より 100mm 太く見える */
+    stroke-width: .06;
+    vector-effect: non-scaling-stroke;
 }
 
 .jw-preview-svg .jw-sv-hole {
@@ -1353,7 +1357,7 @@ html, body {
 
 .jw-lg-beam { background: rgba(29, 111, 216, .35); border: 1px solid #1d6fd8; }
 .jw-lg-warn { background: rgba(224, 138, 0, .45); border: 1px solid #e08a00; }
-.jw-lg-pillar { background: rgba(31, 41, 55, .6); }
+.jw-lg-pillar { background: rgba(250, 204, 21, .55); border: 1px solid #facc15; }
 .jw-lg-hole { background: #1f2937; border-radius: 50% !important; width: 6px !important; height: 6px !important; }
 .jw-lg-b { border: 2px solid #1a9d5a; border-radius: 50% !important; }
 .jw-lg-bg { border: 2px solid #8b5cf6; border-radius: 50% !important; }
