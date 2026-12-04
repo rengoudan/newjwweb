@@ -7,6 +7,7 @@ using Jw.Application.Auditing;
 using Jw.Application.Common;
 using Jw.Application.Customers;
 using Jw.Application.Files;
+using Jw.Cad.Export;
 using Jw.Cad.Parsing;
 using Jw.Domain.Auditing;
 using Jw.Domain.Authorization;
@@ -14,6 +15,7 @@ using Jw.Domain.Common;
 using Jw.Domain.Files;
 using Jw.Domain.Projects;
 using JwCore;
+using JwShapeCommon;
 using ProjectStatus = Jw.Domain.Common.ProjectStatus;
 using Microsoft.EntityFrameworkCore;
 
@@ -267,8 +269,14 @@ public sealed class FloorImportService(
         var job = GetJob(jobId);
         if (job.Status != ParseJobStatus.Succeeded || job.Result is not { } r) throw new AppException("解析が完了していません。");
         var sub = r.Floor;
+        IReadOnlyList<TopFaceHole> topHoles;
+        await using (var db = await dbFactory.CreateAsync(ct))
+        {
+            var settings = await ExportService.LoadSettingsAsync(db, ct);
+            topHoles = TopHolesOfJob(r, settings, job.Options.ToSettings());
+        }
         var scene = FloorSceneService.Build(sub.Scale, sub.Location?.X ?? 0, sub.Location?.Y ?? 0, sub.Width, sub.Height,
-            r.Beams, r.Holes, r.Pillars, r.LinkParts, r.Lianjies, r.DownPillars, r.Cuttings);
+            r.Beams, r.Holes, r.Pillars, r.LinkParts, r.Lianjies, r.DownPillars, r.Cuttings, topHoles);
         try
         {
             var stats = await Task.Run(() => JwwColorStats.Read(job.FilePath), ct);
@@ -278,6 +286,41 @@ public sealed class FloorImportService(
         {
             // 下絵が読めなくても解析結果だけは表示する
             return scene;
+        }
+    }
+
+    /// <summary>
+    /// 保存前の解析結果から、梁の上面の穴を求める（保存済みの階と同じく、旧版の画布を復元して求める）。
+    /// 階の見出しは複製し、梁に一時的に付けた穴・梁の明細は終わったら外す（保存時に二重に登録しないため）。
+    /// </summary>
+    private static IReadOnlyList<TopFaceHole> TopHolesOfJob(FloorParseResult r, ExportSettings settings, ParseSettings parseSettings)
+    {
+        var f = r.Floor;
+        var sub = new JwProjectSubData
+        {
+            Id = f.Id, FloorName = f.FloorName, Biaochi = f.Biaochi, Scale = f.Scale, MarkBeam = f.MarkBeam,
+            Location = f.Location, Width = f.Width, Height = f.Height, DirectionType = f.DirectionType,
+            BeamCount = r.Beams.Count, HorizontalBeamsCount = f.HorizontalBeamsCount, VerticalBeamsCount = f.VerticalBeamsCount,
+            PillarCount = f.PillarCount, KPillarCount = f.KPillarCount, SinglePillarCount = f.SinglePillarCount,
+            BCount = f.BCount, BGCount = f.BGCount,
+            KPillarType = f.KPillarType, LianjieCompentType = f.LianjieCompentType, MinimalStrategy = f.MinimalStrategy,
+        };
+        lock (r)
+        {
+            try
+            {
+                FloorDataBuilder.Build(sub, r.Beams, r.Holes, r.BeamVerticals, r.Pillars, r.LinkParts, r.Lianjies,
+                    r.DownPillars, r.Cuttings, r.AddedHoleMarks);
+                return FloorSceneService.TopHolesOf(sub, settings, parseSettings);
+            }
+            finally
+            {
+                foreach (var b in r.Beams)
+                {
+                    b.JwHoles.Clear();
+                    b.JwBeamVerticalDatas.Clear();
+                }
+            }
         }
     }
 

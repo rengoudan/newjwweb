@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Jw.Application.Abstractions;
 using Jw.Application.Common;
+using Jw.Cad.Export;
 using Jw.Cad.Parsing;
 using Jw.Domain.Authorization;
 using JwCore;
@@ -19,8 +20,11 @@ public sealed record SceneRect(string Id, double X, double Y, double W, double H
     string Tint = "", double Center = 0, double Start = 0, double End = 0, string Dir = "", string Gongqu = "",
     double Length = 0, int Holes = 0, bool HasCsv = true, string Ends = "");
 
-/// <summary>点：穴・B/BG 金物。Kind＝hole／b／bg／downb（下階柱の B）／downbg。Label＝B1・BG2 などの番号、Dir＝金物の向き。</summary>
-public sealed record ScenePoint(double X, double Y, string Kind, string Label = "", string Dir = "");
+/// <summary>
+/// 点：穴・B/BG 金物。Kind＝hole／b／bg／downb（下階柱の B）／downbg。Label＝B1・BG2 などの番号、Dir＝金物の向き。
+/// R＝穴の半径（図面座標。孔径/2/縮尺）。穴は梁の上面（上フランジ＝CSV 右面穴）の実際の位置に描く。
+/// </summary>
+public sealed record ScenePoint(double X, double Y, string Kind, string Label = "", string Dir = "", double R = 0);
 
 /// <summary>線分：ブレース（brace）、補助線（fuzhu）、下階柱（downpillar）。</summary>
 public sealed record SceneLine(double X1, double Y1, double X2, double Y2, string Kind);
@@ -60,19 +64,31 @@ public sealed class FloorSceneService(IAppDbContextFactory dbFactory, ICurrentUs
         currentUser.Require(Permissions.Projects.View);
         await using var db = await dbFactory.CreateAsync(ct);
         var floor = await db.Floors.AsNoTracking().FirstOrDefaultAsync(f => f.Id == floorId, ct) ?? throw new NotFoundException("階");
-        var key = floor.Id.ToString();
+        var settings = await ExportService.LoadSettingsAsync(db, ct);
+        // 出力と同じ構造に組み立てる（穴の位置は旧版の画布を復元して求めるため）
+        var data = await ExportService.LoadFloorDataAsync(db, floor, ct);
+        var beams = data.JwBeamDatas;
+        var holes = beams.SelectMany(b => b.JwHoles).ToList();
+        var topHoles = TopHolesOf(data, settings, ExportService.ParseSettingsOf(floor));
 
-        var beams = await db.FloorBeams.AsNoTracking().Where(b => b.JwProjectSubDataId == key).InOrder().ToListAsync(ct);
-        var beamIds = beams.Select(b => b.Id).ToList();
-        var holes = await db.FloorHoles.AsNoTracking().Where(h => beamIds.Contains(h.JwBeamDataId)).InOrder().ToListAsync(ct);
-        var pillars = await db.FloorPillars.AsNoTracking().Where(p => p.JwProjectSubDataId == key).InOrder().ToListAsync(ct);
-        var links = await db.FloorLinkParts.AsNoTracking().Where(l => l.JwProjectSubDataId == key).InOrder().ToListAsync(ct);
-        var lianjies = await db.FloorLianjies.AsNoTracking().Where(l => l.JwProjectSubDataId == key).InOrder().ToListAsync(ct);
-        var downPillars = await db.FloorDownPillars.AsNoTracking().Where(d => d.JwProjectSubDataId == key).InOrder().ToListAsync(ct);
-        var cuttings = await db.FloorCuttings.AsNoTracking().Where(c => c.JwProjectSubDataId == key).InOrder().ToListAsync(ct);
+        return Build(floor.Scale, floor.LocationX, floor.LocationY, floor.Width, floor.Height, beams, holes, data.JwPillarDatas,
+            data.JwLinkPartDatas, data.JwLianjieDatas, data.JwDownPillarDatas, data.JwCuttings, topHoles);
+    }
 
-        return Build(floor.Scale, floor.LocationX, floor.LocationY, floor.Width, floor.Height, beams, holes, pillars, links, lianjies,
-            downPillars, cuttings);
+    /// <summary>
+    /// 梁の上面の穴（旧版「番付図（上）」と同じ位置・孔径）。プレビューは梁の上面（CSV の右面）を表すため、
+    /// 穴グループの位置ではなく、上フランジの加工穴ごとに中心線 ± 孔距/2 の 2 つの円を描く。失敗したら穴は描かない。
+    /// </summary>
+    public static IReadOnlyList<TopFaceHole> TopHolesOf(JwProjectSubData data, ExportSettings settings, ParseSettings? parseSettings)
+    {
+        try
+        {
+            return FloorTopHoles.Build(data, settings, parseSettings);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return [];
+        }
     }
 
     /// <summary>
@@ -83,7 +99,8 @@ public sealed class FloorSceneService(IAppDbContextFactory dbFactory, ICurrentUs
         double scale, double locX, double locY, double width, double height,
         IEnumerable<JwBeamData> beams, IEnumerable<JwHoleData> holes, IEnumerable<JwPillarData> pillars,
         IEnumerable<JwLinkPartData> links, IEnumerable<JwLianjieData> lianjies,
-        IEnumerable<JwDownPillarData>? downPillars = null, IEnumerable<JwCutting>? cuttings = null)
+        IEnumerable<JwDownPillarData>? downPillars = null, IEnumerable<JwCutting>? cuttings = null,
+        IEnumerable<TopFaceHole>? topHoles = null)
     {
         var beamList = beams.Where(b => b.Location is not null).ToList();
         var holeList = holes.ToList();
@@ -129,8 +146,8 @@ public sealed class FloorSceneService(IAppDbContextFactory dbFactory, ICurrentUs
                 AddCentered(rects, p.Id, p.Location.X, p.Location.Y, side, side, p.PillarCode);
         }
 
-        // 穴と金物。B/BG の番号は旧版と同じく、図の順に B と BG を別々に数える
-        var points = holeList.Where(h => h.Location is not null).Select(h => new ScenePoint(h.Location!.X, h.Location.Y, "hole")).ToList();
+        // 穴（梁の上面＝上フランジの加工穴を孔径の円で）と金物。B/BG の番号は旧版と同じく、図の順に B と BG を別々に数える
+        var points = (topHoles ?? []).Select(h => new ScenePoint(h.X, h.Y, "hole", R: h.R)).ToList();
         int bNo = 0, bgNo = 0;
         foreach (var link in links.Where(x => x.Location is not null))
         {

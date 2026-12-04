@@ -71,7 +71,7 @@ public sealed class ExportService(IAppDbContextFactory dbFactory, ICurrentUser c
     }
 
     /// <summary>未設定のときは旧版の実際の設定値（孔径 17.5、調整 0）。</summary>
-    private static async Task<ExportSettings> LoadSettingsAsync(IAppDbContext db, CancellationToken ct)
+    internal static async Task<ExportSettings> LoadSettingsAsync(IAppDbContext db, CancellationToken ct)
     {
         var map = await db.SystemSettings.AsNoTracking().Where(s => s.Key.StartsWith("Export."))
             .ToDictionaryAsync(s => s.Key, s => s.Value, ct);
@@ -157,7 +157,7 @@ public sealed class ExportService(IAppDbContextFactory dbFactory, ICurrentUser c
     }
 
     /// <summary>DB の階データを旧版と同じ構造（JwProjectSubData と子コレクション）に組み立てる。</summary>
-    private static async Task<JwProjectSubData> LoadFloorDataAsync(IAppDbContext db, Floor f, CancellationToken ct)
+    internal static async Task<JwProjectSubData> LoadFloorDataAsync(IAppDbContext db, Floor f, CancellationToken ct)
     {
         var key = f.Id.ToString();
         var beams = await db.FloorBeams.AsNoTracking().Where(x => x.JwProjectSubDataId == key).InOrder().ToListAsync(ct);
@@ -250,7 +250,7 @@ public sealed class ExportService(IAppDbContextFactory dbFactory, ICurrentUser c
     }
 
     /// <summary>その階を取り込んだときの解析設定（旧版は「最後に解析したときの設定」が残った静的変数を使っていた）。</summary>
-    private static ParseSettings? ParseSettingsOf(Floor f) =>
+    internal static ParseSettings? ParseSettingsOf(Floor f) =>
         string.IsNullOrEmpty(f.ParseOptionsJson) ? null : JsonSerializer.Deserialize<ParseOptions>(f.ParseOptionsJson)?.ToSettings();
 
     private static IReadOnlyList<ExportFile> Run(Func<IReadOnlyList<ExportFile>> export)

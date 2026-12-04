@@ -160,9 +160,10 @@
                 }
                 @if (_layers.Contains(PreviewLayer.Hole))
                 {
+                    @* 梁の上面（上フランジ＝CSV 右面穴）の加工穴。孔径（既定 17.5mm）の円を実寸で描く（旧版 上F孔伏図） *@
                     @foreach (var p in _scene.Points.Where(p => p.Kind == "hole"))
                     {
-                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(_hair * 1.6)" class="jw-sv-hole" />
+                        <circle cx="@F(p.X)" cy="@F(p.Y)" r="@F(p.R > 0 ? p.R : _hair * 1.6)" class="jw-sv-hole" />
                     }
                 }
                 @if (_layers.Contains(PreviewLayer.BBG))
