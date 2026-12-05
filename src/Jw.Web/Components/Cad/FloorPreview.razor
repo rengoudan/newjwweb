@@ -119,6 +119,12 @@
                           class="@BeamClass(r)" style="@BeamStyle(r)" @onclick="e => OnBeamClickAsync(r, e)"
                           @onmouseenter="e => HoverBeam(r, e)" @onmouseleave="ClearHover" />
                 }
+                @* 2026年12月6日 手動追加の穴のある梁：マゼンタの一点鎖線の枠（旧版 jwtest JwShowBeams） *@
+                @foreach (var r in _scene.Rects.Where(r => r.Kind == "beam" && r.Manual && IsBeamVisible(r)))
+                {
+                    <rect x="@F(r.X - _hair * 3)" y="@F(r.Y - _hair * 3)" width="@F(Math.Max(r.W, _hair) + _hair * 6)" height="@F(Math.Max(r.H, _hair) + _hair * 6)"
+                          class="jw-sv-manual" stroke-width="@F(_hair * 1.4)" stroke-dasharray="@($"{F(_hair * 6)} {F(_hair * 2)} {F(_hair)} {F(_hair * 2)}")" />
+                }
                 @if (_layers.Contains(PreviewLayer.DownPillar))
                 {
                     @foreach (var l in _scene.Lines.Where(l => l.Kind == "downpillar"))
@@ -257,6 +263,10 @@
                 @if (hb.Warn)
                 {
                     <div class="jw-infocard-warn">@L["要確認（穴なし）"]</div>
+                }
+                @if (hb.Manual)
+                {
+                    <div class="jw-infocard-manual">@L["手動追加の穴あり"]</div>
                 }
                 <div class="jw-sub">@L["クリックで選択"]</div>
             </div>

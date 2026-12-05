@@ -1352,7 +1352,14 @@ namespace JwShapeCommon
             {
                 maxb = maxb + 50 / Drawing.Scale;
             }
-            
+
+            // 2026年12月6日 手動追加の穴の面を記録（プレビューで色を変える）
+            if (jwHoleMachining.HoleCreateFrom == HoleCreateFrom.Manual)
+            {
+                jwHoleMachining.ManualLeft = jwHoleMachining.HasLeft;
+                jwHoleMachining.ManualRight = jwHoleMachining.HasRight;
+                jwHoleMachining.ManualTop = jwHoleMachining.HasTop;
+            }
             if (jwHoleMachining.RealLocation < maxb && jwHoleMachining.RealLocation > minb)
             {
                 var z = JwHoleMachinings.Find(t => Math.Round(t.RealLocation, 2) == Math.Round(jwHoleMachining.RealLocation,2));
@@ -1362,6 +1369,13 @@ namespace JwShapeCommon
                 }
                 else
                 {
+                    // 合流：面ごとに、既に通常の穴がある面は通常の色のまま（手動の面は「その面に元々穴が無かった」ときだけ）
+                    z.ManualLeft = z.ManualLeft || (jwHoleMachining.ManualLeft && !z.HasLeft);
+                    z.ManualRight = z.ManualRight || (jwHoleMachining.ManualRight && !z.HasRight);
+                    z.ManualTop = z.ManualTop || (jwHoleMachining.ManualTop && !z.HasTop);
+                    if (!jwHoleMachining.ManualLeft && jwHoleMachining.HasLeft) z.ManualLeft = false;
+                    if (!jwHoleMachining.ManualRight && jwHoleMachining.HasRight) z.ManualRight = false;
+                    if (!jwHoleMachining.ManualTop && jwHoleMachining.HasTop) z.ManualTop = false;
                     z.HasLeft = z.HasLeft || jwHoleMachining.HasLeft;
                     z.HasRight = z.HasRight || jwHoleMachining.HasRight;
                     z.HasTop = z.HasTop || jwHoleMachining.HasTop;
@@ -1769,15 +1783,15 @@ namespace JwShapeCommon
                 {
                     if (jhm.HasTop)
                     {
-                        jd.AddRange(jhm.DrawToJww(constoffsetx, centercentery));
+                        jd.AddRange(jhm.DrawToJww(constoffsetx, centercentery, jhm.ManualTop));
                     }
                     if (jhm.HasRight)
                     {
-                        jd.AddRange(jhm.DrawToJww(constoffsetx, centertopy));
+                        jd.AddRange(jhm.DrawToJww(constoffsetx, centertopy, jhm.ManualRight));
                     }
                     if (jhm.HasLeft)
                     {
-                        jd.AddRange(jhm.DrawToJww(constoffsetx, centerbottomy));
+                        jd.AddRange(jhm.DrawToJww(constoffsetx, centerbottomy, jhm.ManualLeft));
                     }
                 }
 

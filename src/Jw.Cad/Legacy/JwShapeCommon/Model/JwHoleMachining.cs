@@ -50,6 +50,17 @@ namespace JwShapeCommon.Model
 
         public HoleCreateFrom HoleCreateFrom { get; set; }
 
+        /// <summary>
+        /// 2026年12月6日 手動追加の穴（HoleCreateFrom.Manual）を含む面。他の穴の列と同じ位置で合流しても、手動の面だけ色を変えるため面ごとに持つ。
+        /// JwBeam.reifneedaddm で設定・合流する。
+        /// </summary>
+        public bool ManualLeft { get; set; }
+        public bool ManualRight { get; set; }
+        public bool ManualTop { get; set; }
+
+        /// <summary>手動追加の穴を描く JW の線色（5＝マゼンタ）。通常の穴は 2。</summary>
+        public const int ManualPenColor = 5;
+
 
         public string ToCsvString(double y)
         {
@@ -97,13 +108,14 @@ namespace JwShapeCommon.Model
         /// <param name="offset">为beamstart的coordrate</param>
         /// <param name="cy">cy 为绘制的梁面的中心线的y</param>
         /// <returns></returns>
-        public List<JwwData> DrawToJww(double offset,double cy)
+        public List<JwwData> DrawToJww(double offset,double cy, bool manual = false)
         {
+            short penColor = (short)(manual ? ManualPenColor : 2);
             var result = new List<JwwData>();
             var banjing = Drawing.Export.HoleDiameter / (2 * Drawing.Scale);
             var halfy=JwConstants.EllipseSpacing/ (2 * Drawing.Scale);
             JwwEnko enkoup = new JwwEnko();
-            enkoup.m_nPenColor = 2;
+            enkoup.m_nPenColor = penColor;
             enkoup.m_dHankei = banjing;
             enkoup.m_radKaishiKaku = 0;
             enkoup.m_radEnkoKaku = 6.2831853;
@@ -115,7 +127,7 @@ namespace JwShapeCommon.Model
             enkoup.m_nLayer = (int)DrawShapeType.Beam + 1;
             result.Add(enkoup);
             JwwEnko enkodown = new JwwEnko();
-            enkodown.m_nPenColor = 2;
+            enkodown.m_nPenColor = penColor;
             enkodown.m_dHankei = banjing;
             enkodown.m_radKaishiKaku = 0;
             enkodown.m_radEnkoKaku = 6.2831853;

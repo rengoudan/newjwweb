@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddScoped<Floors.FloorImportService>();
         services.AddScoped<Floors.FloorService>();
         services.AddScoped<Floors.ExportService>();
+        services.AddScoped<Floors.BeamHoleService>();
         services.AddScoped<Floors.FloorSceneService>();
         services.AddScoped<Floors.WorkbenchService>();
         services.AddScoped<UserAdminService>();

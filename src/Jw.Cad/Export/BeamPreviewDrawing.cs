@@ -1,5 +1,6 @@
 using JwCore;
 using JwShapeCommon;
+using JwShapeCommon.Model;
 using JwwHelper;
 
 namespace Jw.Cad.Export;
@@ -20,7 +21,14 @@ public sealed record BeamPreviewText(double X, double Y, string Text);
 public sealed record BeamPreviewDrawing(
     string BeamCode, string FloorName, double Length, string Ends, int Holes, string GongQu, bool HasCsv, string? Csv,
     IReadOnlyList<BeamPreviewLine> Lines, IReadOnlyList<BeamPreviewCircle> Circles, IReadOnlyList<BeamPreviewText> Texts,
-    double MinX, double MinY, double MaxX, double MaxY);
+    double MinX, double MinY, double MaxX, double MaxY)
+{
+    /// <summary>2026年12月6日 穴の手動追加に使う図の寸法と、加工する穴の一覧。</summary>
+    public BeamHoleGeometry? HoleGeometry { get; init; }
+
+    /// <summary>手動追加の穴（HoleCreateFrom.Manual）を持つ梁か。</summary>
+    public bool HasManualHole => HoleGeometry?.Holes.Any(h => h.Manual) == true;
+}
 
 /// <summary>
 /// 梁 1 本の単体図を作る（旧版 JwBeam.DrawToJwwwSingle を SingleBeamShow と同じ範囲で描く）。
@@ -52,7 +60,9 @@ public static class BeamPreviewBuilder
                         AddPoints(xs, ys, sen.m_start_x, sen.m_start_y, sen.m_end_x, sen.m_end_y);
                         break;
                     case JwwEnko enko:
-                        circles.Add(new BeamPreviewCircle(enko.m_start_x, enko.m_start_y, enko.m_dHankei, "yellow"));
+                        circles.Add(new BeamPreviewCircle(enko.m_start_x, enko.m_start_y, enko.m_dHankei,
+                            // 2026年12月6日 手動追加の穴（線色 ManualPenColor）はマゼンタで区別する
+                            enko.m_nPenColor == JwHoleMachining.ManualPenColor ? "magenta" : "yellow"));
                         AddPoints(xs, ys, enko.m_start_x - enko.m_dHankei, enko.m_start_y - enko.m_dHankei,
                             enko.m_start_x + enko.m_dHankei, enko.m_start_y + enko.m_dHankei);
                         break;
@@ -76,7 +86,10 @@ public static class BeamPreviewBuilder
             return new BeamPreviewDrawing(
                 beam.BeamCode ?? "", floor.FloorName ?? "", beam.Length, Ends(beam), beam.Holes.Count, beam.GongQu ?? "",
                 beam.HasCsv, beam.HasCsv ? beam.ToProcessCsv(floor.FloorName ?? "", "", 1) : null,
-                lines, circles, texts, minX, minY, maxX, maxY);
+                lines, circles, texts, minX, minY, maxX, maxY)
+            {
+                HoleGeometry = BeamManualHoles.Geometry(beam),
+            };
         }
     }
 

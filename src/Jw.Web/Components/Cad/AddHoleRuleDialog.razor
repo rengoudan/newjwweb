@@ -1,0 +1,55 @@
+@* 2026年12月6日 梁プレビューの「穴追加」のルール（旧版 jwtest AddHoleRuleForm）：穴数（4／2）と追加する面（上・中・下）。
+   4 穴：中心点を記録し、梁方向・上下とも間距 56 の 4 穴。2 穴：上下間距 56 の 2 穴。 *@
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <div>
+                <MudText Typo="Typo.subtitle2">@L["1. 穴数"]</MudText>
+                <MudRadioGroup T="int" @bind-Value="_kongNum">
+                    <MudRadio T="int" Value="4" Color="Color.Primary">@L["4 穴（中心点・間距 56）"]</MudRadio>
+                    <MudRadio T="int" Value="2" Color="Color.Primary">@L["2 穴（上下間距 56）"]</MudRadio>
+                </MudRadioGroup>
+            </div>
+            <div>
+                <MudText Typo="Typo.subtitle2">@L["2. 追加位置（梁プレビューの上・中・下）"]</MudText>
+                <div class="d-flex gap-2">
+                    <MudCheckBox T="bool" @bind-Value="_top" Color="Color.Primary" Label="@L["上"]" />
+                    <MudCheckBox T="bool" @bind-Value="_center" Color="Color.Primary" Label="@L["中"]" />
+                    <MudCheckBox T="bool" @bind-Value="_bottom" Color="Color.Primary" Label="@L["下"]" />
+                </div>
+                @if (!_top && !_center && !_bottom)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Error">@L["追加位置（上・中・下）を 1 つ以上選んでください。"]</MudText>
+                }
+            </div>
+            <MudText Typo="Typo.caption" Class="jw-sub">
+                @L["確定後、梁の図にマウスを移動すると中（ウェブ）の中心線に沿って X 方向にだけ動きます。←→／ホイールで 1mm ずつ調整、数字＋Enter で始芯からの距離を指定。クリック／Enter で配置、右クリック／Esc で取消。"]
+            </MudText>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Cancel()">@L["キャンセル"]</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="!_top && !_center && !_bottom" OnClick="Ok">@L["確定"]</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>穴数（4／2）と追加する面（上＝上フランジ・中＝ウェブ・下＝下フランジ）。</summary>
+    public sealed record Rule(int KongNum, bool Top, bool Center, bool Bottom);
+
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    /// <summary>種類の変更のとき、今の穴の種類（初期値にする）。新規追加のときは null。</summary>
+    [Parameter] public Rule? Preset { get; set; }
+
+    private int _kongNum = 4;
+    private bool _top, _center = true, _bottom;
+
+    protected override void OnInitialized()
+    {
+        if (Preset is null) return;
+        _kongNum = Preset.KongNum == 4 ? 4 : 2;
+        (_top, _center, _bottom) = (Preset.Top, Preset.Center, Preset.Bottom);
+    }
+
+    private void Ok() => MudDialog.Close(DialogResult.Ok(new Rule(_kongNum, _top, _center, _bottom)));
+}

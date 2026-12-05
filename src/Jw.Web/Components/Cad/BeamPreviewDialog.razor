@@ -2,11 +2,18 @@
 @using Jw.Application.Floors
 @using Jw.Cad.Export
 @using Jw.Web.Components.Pages.Floors
+@implements IAsyncDisposable
 @inject ExportService Exports
 @inject FloorService Service
+@inject BeamHoleService Holes
+@inject ICurrentUser CurrentUser
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
 @inject UiRunner Ui
 
-@* 梁 1 本のプレビュー（旧版 NewJwBeamForm「梁閲覧」）。図は旧版 SingleBeamShow と同じ線・円・文字、情報と CSV は旧版の画面と同じ。 *@
+@* 梁 1 本のプレビュー（旧版 NewJwBeamForm「梁閲覧」）。図は旧版 SingleBeamShow と同じ線・円・文字、情報と CSV は旧版の画面と同じ。
+   2026年12月6日 旧版 jwtest の「穴追加」：穴数・追加位置を選び、図の上で位置を決めて穴を手動追加する。
+   手動追加の穴はマゼンタ。左クリックで位置の調整、右クリックで調整・種類の変更・削除。 *@
 <MudDialog ContentClass="pa-0">
     <DialogContent>
         @if (_d is null)
@@ -15,44 +22,114 @@
         }
         else
         {
-            <MudTabs Elevation="0" TabPanelsClass="pa-0">
+            <MudTabs Elevation="0" TabPanelsClass="pa-0" @bind-ActivePanelIndex="_tab">
                 <MudTabPanel Text="@L["図"]">
                     <div class="jw-beampv">
-                        <svg class="jw-beampv-svg" viewBox="@ViewBox" preserveAspectRatio="xMidYMid meet">
-                            <g transform="scale(1,-1)">
-                                @foreach (var l in _d.Lines)
+                        @if (CanEditHoles)
+                        {
+                            <div class="d-flex gap-2 align-center flex-wrap">
+                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AddCircleOutline"
+                                           Disabled="_placing || _busy" OnClick="StartAddAsync">@L["穴追加"]</MudButton>
+                                @if (_placing)
                                 {
-                                    <line x1="@F(l.X1)" y1="@F(l.Y1)" x2="@F(l.X2)" y2="@F(l.Y2)" stroke="@ColorOf(l.Color)"
-                                          class="jw-beampv-line @(l.Dashed ? "jw-beampv-dash" : "")" />
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="CancelPlacementAsync">@L["取消"]</MudButton>
+                                    <span class="jw-sub">@L["マウス：おおよその位置　←→：1mm（Shift 10mm）　↑↓：10mm（Shift 100mm）　ホイール：1mm（Ctrl 10mm）　数字＋Enter：始芯からの距離　クリック／Enter：確定　右クリック／Esc：取消"]</span>
                                 }
-                                @foreach (var c in _d.Circles)
+                                else if (_d.HasManualHole)
                                 {
-                                    @if (c.Radius > 0)
-                                    {
-                                        <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(c.Radius)" fill="none" stroke="@ColorOf(c.Color)" class="jw-beampv-line" />
-                                    }
-                                    else
-                                    {
-                                        <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(Dot)" fill="@ColorOf(c.Color)" />
-                                    }
+                                    <span class="jw-sub">@L["手動追加の穴（マゼンタ）：左クリックで位置を調整、右クリックでメニュー"]</span>
                                 }
-                            </g>
-                            @foreach (var t in _d.Texts)
+                            </div>
+                        }
+                        <div class="jw-beampv-wrap">
+                            <svg class="jw-beampv-svg" viewBox="@ViewBox" preserveAspectRatio="xMidYMid meet" @ref="_svg">
+                                <g transform="scale(1,-1)">
+                                    @foreach (var l in _d.Lines)
+                                    {
+                                        <line x1="@F(l.X1)" y1="@F(l.Y1)" x2="@F(l.X2)" y2="@F(l.Y2)" stroke="@ColorOf(l.Color)"
+                                              class="jw-beampv-line @(l.Dashed ? "jw-beampv-dash" : "")" />
+                                    }
+                                    @foreach (var c in _d.Circles)
+                                    {
+                                        @if (c.Radius > 0)
+                                        {
+                                            <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(c.Radius)" fill="none" stroke="@ColorOf(c.Color)"
+                                                    class="jw-beampv-line @(c.Color == "magenta" ? "jw-beampv-manual" : "")" />
+                                        }
+                                        else
+                                        {
+                                            <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(Dot)" fill="@ColorOf(c.Color)" />
+                                        }
+                                    }
+                                    @if (CanEditHoles && !_placing)
+                                    {
+                                        @foreach (var t in ManualTargets())
+                                        {
+                                            <rect x="@F(t.MinX)" y="@F(t.MinY)" width="@F(t.MaxX - t.MinX)" height="@F(t.MaxY - t.MinY)" class="jw-beampv-hit"
+                                                  @onclick="() => BeginEditAsync(t.Hole, null)"
+                                                  @oncontextmenu="e => ShowMenu(t.Hole, e)" @oncontextmenu:preventDefault="true">
+                                                <title>@HoleText(t.Hole)</title>
+                                            </rect>
+                                        }
+                                    }
+                                </g>
+                                @foreach (var t in _d.Texts)
+                                {
+                                    <g><text x="@F(t.X)" y="@F(-t.Y)" font-size="@F(TextSize)" fill="#ffffff" class="jw-beampv-text"
+                                          text-anchor="middle" dominant-baseline="middle">@t.Text</text></g>
+                                }
+                            </svg>
+                            @if (_d.HasManualHole)
                             {
-                                <g><text x="@F(t.X)" y="@F(-t.Y)" font-size="@F(TextSize)" fill="#ffffff" class="jw-beampv-text"
-                                      text-anchor="middle" dominant-baseline="middle">@t.Text</text></g>
+                                <div class="jw-beampv-legend">● @L["手動追加の穴"]</div>
                             }
-                        </svg>
+                        </div>
+                        <div class="jw-hole-status" @ref="_status"></div>
                         <div class="jw-beampv-info">
-                            <div><b>@_d.BeamCode</b>　@L["階"] @_d.FloorName　@L["工区"] @(_d.GongQu == "" ? L["未設定"].Value : _d.GongQu)</div>
+                            <div><b>@_d.BeamCode</b>　@L["階"] @_d.FloorName　@L["工区"] @(_d.GongQu == "" ? L["未設定"].Value : _d.GongQu)
+                                @if (_d.HasManualHole)
+                                {
+                                    <span class="jw-beampv-manual-tag">［@L["手動追加穴あり（図のマゼンタの穴）"]］</span>
+                                }
+                            </div>
                             <div>@L["長さ"] @_d.Length.ToString("#,0") mm　@L["端部"] @_d.Ends　@L["穴"] @_d.Holes</div>
                             <div class="jw-sub">CSV @(_d.HasCsv ? "○" : L["対象外"].Value)</div>
                             @if (_d.Holes == 0)
                             {
                                 <div class="jw-3d-bad">⚠ @L["要確認（穴なし）"]</div>
                             }
+                            @if (ManualHoles.Count > 0)
+                            {
+                                <div class="jw-beampv-manuals">
+                                    @foreach (var h in ManualHoles)
+                                    {
+                                        <div class="d-flex align-center gap-1">
+                                            <span class="jw-beampv-manual-tag">●</span>
+                                            <span>@HoleText(h)</span>
+                                            @if (CanEditHoles)
+                                            {
+                                                <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_placing || _busy" OnClick="() => BeginEditAsync(h, null)">@L["位置を調整"]</MudButton>
+                                                <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="_placing || _busy" OnClick="() => ChangeRuleAsync(h)">@L["種類を変更"]</MudButton>
+                                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" Disabled="_placing || _busy" OnClick="() => DeleteAsync(h)">@L["削除"]</MudButton>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
                         </div>
                     </div>
+                    @if (_menu is { } m)
+                    {
+                        <div class="jw-beampv-menu-backdrop" @onclick="CloseMenu" @oncontextmenu="CloseMenu" @oncontextmenu:preventDefault="true"></div>
+                        <MudPaper Class="jw-beampv-menu" Elevation="8" Style="@($"left:{F(m.X)}px;top:{F(m.Y)}px")">
+                            <MudList T="string" Dense="true">
+                                <MudListItem T="string" OnClick="() => MenuAsync(() => BeginEditAsync(m.Hole, null))">@L["位置を調整（左クリックでも可）"]</MudListItem>
+                                <MudListItem T="string" OnClick="() => MenuAsync(() => ChangeRuleAsync(m.Hole))">@L["種類を変更（4／2 穴・上中下）…"]</MudListItem>
+                                <MudDivider />
+                                <MudListItem T="string" OnClick="() => MenuAsync(() => DeleteAsync(m.Hole))"><span class="mud-error-text">@L["この穴を削除"]</span></MudListItem>
+                            </MudList>
+                        </MudPaper>
+                    }
                 </MudTabPanel>
                 <MudTabPanel Text="CSV">
                     <pre class="jw-3d-csv">@(_d.Csv ?? L["CSV 対象外の梁です。"].Value)</pre>
@@ -80,6 +157,21 @@
 
     private BeamPreviewDrawing? _d;
     private BeamRow? _row;
+    private int _tab;
+    private ElementReference _svg;
+    private ElementReference _status;
+    private DotNetObjectReference<BeamPreviewDialog>? _self;
+
+    // 穴追加の位置決め（新規は _editing = null）
+    private bool _placing, _busy;
+    private AddHoleRuleDialog.Rule? _rule;
+    private BeamPreviewHole? _editing;
+    private (BeamPreviewHole Hole, double X, double Y)? _menu;
+
+    private bool CanEditHoles => CurrentUser.HasPermission(Permissions.Projects.Edit) && _d?.HoleGeometry?.CanAdd == true;
+
+    private IReadOnlyList<BeamPreviewHole> ManualHoles =>
+        _d?.HoleGeometry?.Holes.Where(h => h.Manual).ToList() ?? (IReadOnlyList<BeamPreviewHole>)[];
 
     protected override async Task OnInitializedAsync() =>
         await Ui.RunAsync(async () =>
@@ -88,7 +180,7 @@
             await LoadRowAsync();
         });
 
-    /// <summary>操作で保存したあと、図と梁の情報を読み直す（G 端の位置・CSV の変更を図に出す）。</summary>
+    /// <summary>操作で保存したあと、図と梁の情報を読み直す（G 端の位置・CSV の変更・追加した穴を図に出す）。</summary>
     private async Task ReloadAsync() =>
         await Ui.RunAsync(async () =>
         {
@@ -100,6 +192,184 @@
     {
         var wb = await Service.GetWorkbenchAsync(FloorId);
         _row = wb.Beams.FirstOrDefault(b => b.Id == BeamId);
+    }
+
+    // ───────── 穴追加 ─────────
+
+    private async Task StartAddAsync()
+    {
+        var rule = await AskRuleAsync(null, L["穴追加ルール"]);
+        if (rule is null) return;
+        await BeginPlacementAsync(rule, null);
+    }
+
+    /// <summary>手動追加の穴の位置を調整する（rule が null なら今の種類のまま）。</summary>
+    private async Task BeginEditAsync(BeamPreviewHole hole, AddHoleRuleDialog.Rule? rule) =>
+        await BeginPlacementAsync(rule ?? RuleOf(hole), hole);
+
+    /// <summary>種類を選び直してから位置を決める（確定時に種類と位置を反映）。</summary>
+    private async Task ChangeRuleAsync(BeamPreviewHole hole)
+    {
+        var rule = await AskRuleAsync(RuleOf(hole), L["穴の種類を変更"]);
+        if (rule is null) return;
+        await BeginEditAsync(hole, rule);
+    }
+
+    private async Task<AddHoleRuleDialog.Rule?> AskRuleAsync(AddHoleRuleDialog.Rule? preset, string title)
+    {
+        var parameters = new DialogParameters<AddHoleRuleDialog> { { x => x.Preset, preset } };
+        var dlg = await Dialogs.ShowAsync<AddHoleRuleDialog>(title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        var result = await dlg.Result;
+        return result is { Canceled: false, Data: AddHoleRuleDialog.Rule r } ? r : null;
+    }
+
+    private static AddHoleRuleDialog.Rule RuleOf(BeamPreviewHole h) => new(h.KongNum == 4 ? 4 : 2, h.Top, h.Center, h.Bottom);
+
+    private async Task BeginPlacementAsync(AddHoleRuleDialog.Rule rule, BeamPreviewHole? editing)
+    {
+        var g = _d?.HoleGeometry;
+        if (g is null || !g.CanAdd) return;
+        // 4 穴は両側の列（±28）が始芯～終芯の内側に入るように（範囲外の列は加工点にならない）。サーバーの判定と同じ式
+        var half = rule.KongNum == 4 ? g.ColumnHalf : 0;
+        var minMm = Math.Ceiling(half * g.MmPerUnit + 1);
+        var maxMm = Math.Floor((g.EndCenterX - g.StartCenterX - half) * g.MmPerUnit - 1);
+        if (minMm > maxMm)
+        {
+            Snackbar.Add(L["梁が短すぎるため、この穴は追加できません。"], Severity.Error);
+            return;
+        }
+        var faces = new List<double>();
+        if (rule.Top) faces.Add(g.FaceTopY);
+        if (rule.Center) faces.Add(g.FaceCenterY);
+        if (rule.Bottom) faces.Add(g.FaceBottomY);
+
+        _rule = rule;
+        _editing = editing;
+        _placing = true;
+        _menu = null;
+        _tab = 0;
+        StateHasChanged();
+
+        _self ??= DotNetObjectReference.Create(this);
+        var spec = new
+        {
+            startX = g.StartCenterX,
+            endX = g.EndCenterX,
+            mmPerUnit = g.MmPerUnit,
+            minMm,
+            maxMm,
+            lineY = g.FaceCenterY,
+            faceYs = faces,
+            cols = rule.KongNum == 4 ? new[] { -g.ColumnHalf, g.ColumnHalf } : new[] { 0d },
+            halfSpacing = g.HalfSpacing,
+            radius = g.HoleRadius,
+            existing = g.Holes.Where(h => h.Id != editing?.Id).Select(h => h.X).ToArray(),
+            originalMm = editing is null ? (double?)null : Math.Round((editing.X - g.StartCenterX) * g.MmPerUnit),
+        };
+        await JS.InvokeVoidAsync("jwBeamHole.begin", _svg, _status, spec, _self);
+    }
+
+    private async Task CancelPlacementAsync()
+    {
+        await JS.InvokeVoidAsync("jwBeamHole.cancel", _svg, true);
+        OnHolePlacementCanceled();
+    }
+
+    [JSInvokable]
+    public void OnHolePlacementCanceled()
+    {
+        _placing = false;
+        _rule = null;
+        _editing = null;
+        StateHasChanged();
+    }
+
+    /// <summary>位置を確定した（始芯からの mm）。保存して図を読み直す。</summary>
+    [JSInvokable]
+    public async Task OnHolePlaced(double fromStartMm)
+    {
+        var rule = _rule;
+        var editing = _editing;
+        _placing = false;
+        _rule = null;
+        _editing = null;
+        if (rule is null) { StateHasChanged(); return; }
+
+        _busy = true;
+        var input = new ManualHoleInput(fromStartMm, rule.KongNum, rule.Top, rule.Center, rule.Bottom);
+        var ok = await Ui.RunAsync(() => editing is null
+                ? Holes.AddManualHoleAsync(FloorId, BeamId, input)
+                : Holes.UpdateManualHoleAsync(FloorId, BeamId, editing.Id, input),
+            editing is null ? L["穴を追加しました。"] : L["穴を調整しました。"]);
+        if (ok) await ReloadAsync();
+        _busy = false;
+        StateHasChanged();
+    }
+
+    private async Task DeleteAsync(BeamPreviewHole hole)
+    {
+        var confirmed = await Dialogs.ShowMessageBoxAsync(L["穴の削除"],
+            string.Format(L["始芯から {0} mm の穴を削除します。よろしいですか？（元に戻せません）"], FromStartMm(hole).ToString("0")),
+            yesText: L["削除"], cancelText: L["キャンセル"]);
+        if (confirmed != true) return;
+        _busy = true;
+        if (await Ui.RunAsync(() => Holes.DeleteManualHoleAsync(FloorId, BeamId, hole.Id), L["穴を削除しました。"]))
+            await ReloadAsync();
+        _busy = false;
+    }
+
+    // ───────── 手動追加の穴のクリック・右クリック ─────────
+
+    private sealed record HitTarget(BeamPreviewHole Hole, double MinX, double MaxX, double MinY, double MaxY);
+
+    /// <summary>手動追加の穴の当たり判定（円の外接範囲。図の座標）。</summary>
+    private IEnumerable<HitTarget> ManualTargets()
+    {
+        var g = _d?.HoleGeometry;
+        if (g is null) yield break;
+        foreach (var h in g.Holes.Where(h => h.Manual))
+        {
+            var ys = new List<double>();
+            if (h.Top) ys.Add(g.FaceTopY);
+            if (h.Center) ys.Add(g.FaceCenterY);
+            if (h.Bottom) ys.Add(g.FaceBottomY);
+            if (ys.Count == 0) continue;
+            var col = h.KongNum == 4 ? g.ColumnHalf : 0;
+            yield return new HitTarget(h, h.X - col - g.HoleRadius, h.X + col + g.HoleRadius,
+                ys.Min() - g.HalfSpacing - g.HoleRadius, ys.Max() + g.HalfSpacing + g.HoleRadius);
+        }
+    }
+
+    private void ShowMenu(BeamPreviewHole hole, MouseEventArgs e) => _menu = (hole, e.ClientX, e.ClientY);
+
+    private void CloseMenu() => _menu = null;
+
+    private async Task MenuAsync(Func<Task> action)
+    {
+        _menu = null;
+        await action();
+    }
+
+    private double FromStartMm(BeamPreviewHole h) =>
+        _d?.HoleGeometry is { } g ? Math.Round((h.X - g.StartCenterX) * g.MmPerUnit) : 0;
+
+    private string HoleText(BeamPreviewHole h)
+    {
+        var faces = string.Concat(h.Top ? L["上"].Value : "", h.Center ? L["中"].Value : "", h.Bottom ? L["下"].Value : "");
+        return string.Format(L["始芯から {0} mm・{1} 穴・{2}"], FromStartMm(h).ToString("0"), h.KongNum, faces);
+    }
+
+    [Inject] private ISnackbar Snackbar { get; set; } = default!;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_placing)
+        {
+            try { await JS.InvokeVoidAsync("jwBeamHole.cancel", _svg, true); }
+            catch (JSDisconnectedException) { }
+            catch (InvalidOperationException) { }
+        }
+        _self?.Dispose();
     }
 
     /// <summary>図の範囲（旧版 SingleBeamShow と同じ、Y は上向きなので反転して描く）。</summary>
@@ -114,6 +384,7 @@
     {
         "cyan" => "#00ffff",
         "yellow" => "#ffff00",
+        "magenta" => "#ff00ff",
         _ => "#ffffff",
     };
 

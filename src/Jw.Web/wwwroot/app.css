@@ -1015,6 +1015,17 @@ html, body {
     stroke: #ffb020;
 }
 
+.jw-sv-manual {
+    fill: none;
+    stroke: #ff00ff;
+    pointer-events: none;
+}
+
+.jw-infocard-manual {
+    color: #ff00ff;
+    font-weight: 700;
+}
+
 .jw-preview-svg .jw-sv-sel {
     fill: rgba(255, 92, 92, 0.4);
     stroke: #ff5c5c;
@@ -1174,6 +1185,124 @@ html, body {
 .jw-beampv-info {
     font-size: .85rem;
     line-height: 1.6;
+}
+
+/* 2026年12月6日 手動追加の穴（旧版 jwtest：マゼンタ）と穴追加の位置決め */
+.jw-beampv-wrap {
+    position: relative;
+}
+
+.jw-beampv-svg .jw-beampv-manual {
+    stroke-width: 2;
+}
+
+.jw-beampv-legend {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    padding: 0 6px;
+    border-radius: 3px;
+    background: rgba(30, 30, 30, .8);
+    color: #ff00ff;
+    font-size: .8rem;
+    font-weight: 700;
+    pointer-events: none;
+}
+
+.jw-beampv-manual-tag {
+    color: #d000d0;
+    font-weight: 700;
+}
+
+.jw-beampv-manuals {
+    margin-top: 4px;
+}
+
+.jw-beampv-hit {
+    fill: transparent;
+    stroke: none;
+    cursor: pointer;
+}
+
+.jw-beampv-hit:hover {
+    fill: rgba(255, 0, 255, .18);
+}
+
+.jw-beampv-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1400;
+}
+
+.jw-beampv-menu {
+    position: fixed;
+    z-index: 1401;
+    min-width: 240px;
+}
+
+.jw-beampv-svg.jw-hole-placing {
+    cursor: crosshair;
+}
+
+.jw-hole-range {
+    stroke: rgba(255, 165, 0, .5);
+}
+
+.jw-hole-guide {
+    stroke: orangered;
+}
+
+.jw-hole-new {
+    fill: none;
+    stroke: #ff00ff;
+}
+
+.jw-hole-dim, .jw-hole-tick {
+    stroke: orange;
+}
+
+.jw-hole-gap, .jw-hole-gaptick {
+    stroke: lightgreen;
+}
+
+.jw-hole-orig {
+    stroke: gray;
+}
+
+.jw-hole-label {
+    fill: orange;
+    font-weight: 700;
+    font-family: "Meiryo UI", sans-serif;
+}
+
+.jw-hole-label-gap {
+    fill: lightgreen;
+}
+
+.jw-hole-labelbg {
+    fill: rgba(30, 30, 30, .8);
+}
+
+.jw-hole-status {
+    font-size: .85rem;
+    min-height: 0;
+}
+
+.jw-hole-status:empty {
+    display: none;
+}
+
+.jw-hole-info {
+    color: #c06000;
+    font-weight: 700;
+}
+
+.jw-hole-typed {
+    color: #a08000;
+}
+
+.jw-hole-notice {
+    color: orangered;
 }
 
 /* 梁の情報カード（旧版 DrawInfoCard） */

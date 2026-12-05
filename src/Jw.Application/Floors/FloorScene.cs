@@ -18,7 +18,7 @@ namespace Jw.Application.Floors;
 /// </summary>
 public sealed record SceneRect(string Id, double X, double Y, double W, double H, string Kind, string Label, bool Warn,
     string Tint = "", double Center = 0, double Start = 0, double End = 0, string Dir = "", string Gongqu = "",
-    double Length = 0, int Holes = 0, bool HasCsv = true, string Ends = "");
+    double Length = 0, int Holes = 0, bool HasCsv = true, string Ends = "", bool Manual = false);
 
 /// <summary>
 /// 点：穴・B/BG 金物。Kind＝hole／b／bg／downb（下階柱の B）／downbg。Label＝B1・BG2 などの番号、Dir＝金物の向き。
@@ -110,6 +110,8 @@ public sealed class FloorSceneService(IAppDbContextFactory dbFactory, ICurrentUs
         var rects = new List<SceneRect>();
         var spans = new List<GridDimension.BeamSpan>();
         var holeCounts = holeList.GroupBy(h => h.JwBeamDataId).ToDictionary(g => g.Key, g => g.Count());
+        // 2026年12月6日 手動追加の穴のある梁（図にマゼンタの枠）
+        var manualBeams = holeList.Where(h => h.FirstCreateFrom == HoleCreateFrom.Manual).Select(h => h.JwBeamDataId).ToHashSet();
         // 旧版 DataToJw：Location が左上、幅・高さは図面座標（Y は上向きなので下端は Y - 高さ）
         foreach (var b in beamList)
         {
@@ -121,7 +123,7 @@ public sealed class FloorSceneService(IAppDbContextFactory dbFactory, ICurrentUs
             var dir = horizontal ? "h" : vertical ? "v" : "";
             rects.Add(new SceneRect(b.Id, b.Location.X, b.Location.Y - b.Height, b.Width, b.Height, "beam", b.BeamCode,
                 !holeBeams.Contains(b.Id), GongquColors.TintOf(b), center, b.StartCenter, b.EndCenter, dir, b.GongQu ?? "",
-                b.Length, holeCounts.GetValueOrDefault(b.Id), b.HasCsv, EndsOf(b)));
+                b.Length, holeCounts.GetValueOrDefault(b.Id), b.HasCsv, EndsOf(b), manualBeams.Contains(b.Id)));
             if (horizontal) spans.Add(new(BeamDirectionType.Horizontal, center, b.StartCenter, b.EndCenter));
             else if (vertical) spans.Add(new(BeamDirectionType.Vertical, center, b.StartCenter, b.EndCenter));
         }
