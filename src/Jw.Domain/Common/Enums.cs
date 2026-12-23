@@ -16,6 +16,13 @@ public enum MaterialKind
     Hardware = 2,
 }
 
+/// <summary>梁の幅の区分（旧版 BeamWidthType と同じ値）。100＝H-200x100 系、200＝H-200x200 系。</summary>
+public enum BeamWidthClass
+{
+    W100 = 100,
+    W200 = 200,
+}
+
 /// <summary>预算明细的来源（旧版 BudgetFrom）。</summary>
 public enum BudgetLineSource
 {
@@ -62,6 +69,8 @@ public static class EnumNames
         MaterialKind.Hardware => "金物",
         _ => v.ToString(),
     };
+
+    public static string Of(BeamWidthClass v) => $"{(int)v}mm";
 
     public static string Of(BudgetLineSource v) => v switch
     {

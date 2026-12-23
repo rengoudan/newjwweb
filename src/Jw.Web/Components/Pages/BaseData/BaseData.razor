@@ -73,6 +73,10 @@
                     <MudTh>@L["材料名称"]</MudTh>
                     <MudTh>@L["仕様"]</MudTh>
                     <MudTh>@L["共通識別子"]</MudTh>
+                    @if (_selected.Kind == Jw.Domain.Common.MaterialKind.Beam)
+                    {
+                        <MudTh>@L["梁の幅"]</MudTh>
+                    }
                     <MudTh Style="text-align:right">@L["単価"]</MudTh>
                     <MudTh>@L["単位"]</MudTh>
                     <MudTh>@L["摘要"]</MudTh>
@@ -91,6 +95,10 @@
                     <MudTd><b>@context.Name</b></MudTd>
                     <MudTd>@context.Spec</MudTd>
                     <MudTd>@context.GeneralTitle</MudTd>
+                    @if (_selected.Kind == Jw.Domain.Common.MaterialKind.Beam)
+                    {
+                        <MudTd>@(context.BeamWidth is { } w ? EnumNames.Of(w) : L["未設定（100mm 扱い）"])</MudTd>
+                    }
                     <MudTd Style="text-align:right">@context.UnitPrice.ToString("#,0.##")</MudTd>
                     <MudTd>@context.UnitName</MudTd>
                     <MudTd>@context.Remark</MudTd>
@@ -189,7 +197,7 @@
     private async Task DeleteMaterialAsync(MaterialItem m)
     {
         var ok = await Dialogs.ShowMessageBoxAsync(L["削除の確認"],
-            string.Format(L["材料「{0}」を削除しますか？作成済みの予算明細には影響しません。"], m.Description),
+            string.Format(L["材料「{0}」を削除しますか？"], m.Description),
             yesText: L["削除する"], cancelText: L["キャンセル"]);
         if (ok != true) return;
         if (await Ui.RunAsync(() => Service.DeleteMaterialAsync(m.Id), L["削除しました。"])) await LoadCategoriesAsync();

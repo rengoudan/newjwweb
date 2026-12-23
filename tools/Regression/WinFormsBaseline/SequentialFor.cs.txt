@@ -1,0 +1,19 @@
+// run.ps1 复制到导出的旧版源码里（JwShapeCommon）。
+// 旧版按线程完成的先后收集矩形，同一张图每次运行的结果都可能不同；基准改为按线段顺序执行，其余代码不动，这样基准可重复。
+namespace JwShapeCommon
+{
+    internal sealed class SequentialState
+    {
+        public bool Stopped { get; private set; }
+        public void Stop() => Stopped = true;
+    }
+
+    internal static class SequentialFor
+    {
+        public static void Run(int n, System.Action<int, SequentialState> body)
+        {
+            var state = new SequentialState();
+            for (int i = 0; i < n && !state.Stopped; i++) body(i, state);
+        }
+    }
+}

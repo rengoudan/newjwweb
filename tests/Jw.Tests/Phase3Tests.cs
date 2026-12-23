@@ -36,10 +36,12 @@ public class Phase3Tests
     {
         var customer = await sp.GetRequiredService<CustomerService>().SaveAsync(new CustomerInput { CompanyName = "テスト建設" });
         await sp.GetRequiredService<CustomerParseSettingService>().SaveAsync(Setting2(customer));
-        return await sp.GetRequiredService<ProjectService>().SaveAsync(new ProjectInput
+        var project = await sp.GetRequiredService<ProjectService>().SaveAsync(new ProjectInput
         {
             Name = "A邸", SiteAddress = "東京", CustomerId = customer, FloorQuantity = floors,
         });
+        await sp.GetRequiredService<DodaiBeamCodeService>().SaveAsync(project, null, noDodaiBeamCode: true);
+        return project;
     }
 
     private static async Task<ParseJob> WaitAsync(FloorImportService svc, Guid jobId)
@@ -107,8 +109,10 @@ public class Phase3Tests
         await ImportAsync(sp, projectId, "fuzu1.jww", "1階");
 
         var svc = sp.GetRequiredService<FloorImportService>();
+        Assert.Null((await svc.PrepareAsync(projectId)).BlockedReason); // 旧版と同じく 階数 + 1 枚まで取り込める
+        await ImportAsync(sp, projectId, "fuzu2.jww", "R階");
         var ctx = await svc.PrepareAsync(projectId);
-        Assert.NotNull(ctx.BlockedReason); // 階数 1 はすべて取り込み済み
+        Assert.Contains("取り込み上限", ctx.BlockedReason);
 
         await using var stream = File.OpenRead(TestHost.TestData("fuzu2.jww"));
         var uploaded = await svc.UploadAsync(stream, "fuzu2.jww");

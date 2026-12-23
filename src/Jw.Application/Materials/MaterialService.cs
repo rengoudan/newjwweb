@@ -12,7 +12,8 @@ public sealed record CategoryItem(Guid Id, string Name, MaterialKind Kind, Guid?
 
 public sealed record MaterialItem(
     Guid Id, Guid CategoryId, string CategoryName, MaterialKind Kind, string Name, string? Spec, string? GeneralTitle,
-    string UnitName, decimal UnitPrice, double NumParameter, string? Remark, DateTime? ModifiedAt, DateTime CreatedAt, string? ModifiedByName, string? CreatedByName)
+    string UnitName, decimal UnitPrice, double NumParameter, string? Remark, DateTime? ModifiedAt, DateTime CreatedAt, string? ModifiedByName, string? CreatedByName,
+    BeamWidthClass? BeamWidth = null)
 {
     public string Description => string.IsNullOrEmpty(Spec) ? Name : $"{Name} {Spec}";
 }
@@ -49,6 +50,8 @@ public sealed class MaterialInput
     public decimal UnitPrice { get; set; }
 
     public double NumParameter { get; set; }
+    /// <summary>梁の幅の区分（梁のときだけ使う）。</summary>
+    public BeamWidthClass BeamWidth { get; set; } = BeamWidthClass.W100;
     [StringLength(400)] public string? Remark { get; set; }
     public Guid ConcurrencyStamp { get; set; }
 }
@@ -78,7 +81,7 @@ public sealed class MaterialService(IAppDbContextFactory dbFactory, ICurrentUser
                              || (m.GeneralTitle != null && m.GeneralTitle.Contains(keyword)));
         return await q.OrderBy(m => m.Kind).ThenBy(m => m.Name).ThenBy(m => m.Spec)
             .Select(m => new MaterialItem(m.Id, m.CategoryId, m.Category.Name, m.Kind, m.Name, m.Spec, m.GeneralTitle,
-                m.UnitName, m.UnitPrice, m.NumParameter, m.Remark, m.ModifiedAt, m.CreatedAt, m.ModifiedByName, m.CreatedByName))
+                m.UnitName, m.UnitPrice, m.NumParameter, m.Remark, m.ModifiedAt, m.CreatedAt, m.ModifiedByName, m.CreatedByName, m.BeamWidth))
             .ToListAsync(ct);
     }
 
@@ -143,7 +146,7 @@ public sealed class MaterialService(IAppDbContextFactory dbFactory, ICurrentUser
         {
             Id = m.Id, CategoryId = m.CategoryId, Name = m.Name, Spec = m.Spec, GeneralTitle = m.GeneralTitle,
             UnitName = m.UnitName, UnitPrice = m.UnitPrice, NumParameter = m.NumParameter, Remark = m.Remark,
-            ConcurrencyStamp = m.ConcurrencyStamp,
+            BeamWidth = m.BeamWidth ?? BeamWidthClass.W100, ConcurrencyStamp = m.ConcurrencyStamp,
         };
     }
 
@@ -178,6 +181,7 @@ public sealed class MaterialService(IAppDbContextFactory dbFactory, ICurrentUser
         entity.UnitName = input.UnitName.Trim();
         entity.UnitPrice = input.UnitPrice;
         entity.NumParameter = input.NumParameter;
+        entity.BeamWidth = cat.Kind == MaterialKind.Beam ? input.BeamWidth : null;
         entity.Remark = Clean(input.Remark);
 
         try { await db.SaveChangesAsync(ct); }
@@ -185,12 +189,15 @@ public sealed class MaterialService(IAppDbContextFactory dbFactory, ICurrentUser
         return entity.Id;
     }
 
-    /// <summary>删除材料。已在予算里用过的明细保留快照，不受影响。</summary>
+    /// <summary>删除材料。予算の明細で使われている材料は削除できない（旧版と同じ。再作成時に型番を選び直せなくなるため）。</summary>
     public async Task DeleteMaterialAsync(Guid id, CancellationToken ct = default)
     {
         currentUser.Require(Permissions.BaseData.Edit);
         await using var db = await dbFactory.CreateAsync(ct);
         var m = await db.Materials.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw new NotFoundException("材料");
+        // 工事ごと削除した予算の明細は数えない（論理削除なので既定の絞り込みで外れる）
+        var uses = await db.BudgetLines.CountAsync(l => l.MaterialId == id, ct);
+        if (uses > 0) throw new AppException($"この材料は予算の明細 {uses} 件で使われているため削除できません。");
         var defaultOf = await db.MaterialCategories.Where(c => c.DefaultMaterialId == id).ToListAsync(ct);
         foreach (var c in defaultOf) c.DefaultMaterialId = null;
         db.Materials.Remove(m);

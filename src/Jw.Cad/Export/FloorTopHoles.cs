@@ -17,32 +17,29 @@ public static class FloorTopHoles
     public static IReadOnlyList<TopFaceHole> Build(JwProjectSubData floor, ExportSettings settings, ParseSettings? parseSettings = null)
     {
         if (floor.Location is null || floor.JwBeamDatas.Count == 0) return [];
-        lock (JwwNative.Sync)
+        var canvas = floor.DataToCanvas(settings, parseSettings);
+        var scale = canvas.Drawing.Scale > 0 ? canvas.Drawing.Scale : 1;
+        var r = canvas.Drawing.Export.HoleDiameter / (2 * scale);
+        var half = JwConstants.Kongjing / (2 * scale);
+        var result = new List<TopFaceHole>();
+        foreach (var beam in canvas.Beams)
         {
-            var canvas = floor.DataToCanvas(settings, parseSettings);
-            var scale = canvas.Drawing.Scale > 0 ? canvas.Drawing.Scale : 1;
-            var r = canvas.Drawing.Export.HoleDiameter / (2 * scale);
-            var half = JwConstants.Kongjing / (2 * scale);
-            var result = new List<TopFaceHole>();
-            foreach (var beam in canvas.Beams)
+            var horizontal = beam.DirectionType == BeamDirectionType.Horizontal;
+            if (!horizontal && beam.DirectionType != BeamDirectionType.Vertical) continue;
+            foreach (var m in beam.JwHoleMachinings.Where(t => t.HasRight).OrderBy(t => t.RelativeStartDistance))
             {
-                var horizontal = beam.DirectionType == BeamDirectionType.Horizontal;
-                if (!horizontal && beam.DirectionType != BeamDirectionType.Vertical) continue;
-                foreach (var m in beam.JwHoleMachinings.Where(t => t.HasRight).OrderBy(t => t.RelativeStartDistance))
+                if (horizontal)
                 {
-                    if (horizontal)
-                    {
-                        result.Add(new TopFaceHole(beam.Id, m.RealLocation, beam.Center + half, r));
-                        result.Add(new TopFaceHole(beam.Id, m.RealLocation, beam.Center - half, r));
-                    }
-                    else
-                    {
-                        result.Add(new TopFaceHole(beam.Id, beam.Center + half, m.RealLocation, r));
-                        result.Add(new TopFaceHole(beam.Id, beam.Center - half, m.RealLocation, r));
-                    }
+                    result.Add(new TopFaceHole(beam.Id, m.RealLocation, beam.Center + half, r));
+                    result.Add(new TopFaceHole(beam.Id, m.RealLocation, beam.Center - half, r));
+                }
+                else
+                {
+                    result.Add(new TopFaceHole(beam.Id, beam.Center + half, m.RealLocation, r));
+                    result.Add(new TopFaceHole(beam.Id, beam.Center - half, m.RealLocation, r));
                 }
             }
-            return result;
         }
+        return result;
     }
 }

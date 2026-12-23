@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    旧版建筑整体 3D 的基准生成。编译的是 run-3d.ps1 从旧仓库指定提交导出到 artifacts\ 的源码，不直接引用旧仓库，不加入 NewJwWeb.sln。
+    3D 部分的源码直接编进来（而不是引用工程），这样能读到 internal 的类型。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <Nullable>annotations</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);CS8632;NU1701;WFO1000</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\ParseRegression\DataJson.cs" Link="DataJson.cs" />
+    <Compile Include="..\..\ParseRegression\RegressionCase.cs" Link="RegressionCase.cs" />
+    <Compile Include="$(LegacySrc)\JwBeam3D\**\*.cs" Exclude="$(LegacySrc)\JwBeam3D\obj\**;$(LegacySrc)\JwBeam3D\bin\**" Link="JwBeam3D\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(LegacySrc)\RGBControls\Classes\Building3DMapper.cs" Link="Building3DMapper.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="System" /><Using Include="System.IO" /><Using Include="System.Linq" />
+    <Using Include="System.Collections.Generic" /><Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="HelixToolkit.Core.Wpf" Version="2.27.3" />
+    <ProjectReference Include="$(LegacySrc)\JwShapeCommon\JwShapeCommon.csproj" />
+    <ProjectReference Include="$(LegacySrc)\JwLogging\JwLogging.csproj" />
+  </ItemGroup>
+</Project>

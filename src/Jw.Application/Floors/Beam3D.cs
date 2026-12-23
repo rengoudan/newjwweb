@@ -15,6 +15,10 @@ public sealed record Beam3DModel(
     string SizeRaw, double H, double B, double Tw, double Tf, double Length,
     IReadOnlyList<Beam3DHole> Holes, IReadOnlyList<string> Warnings)
 {
+    /// <summary>この梁に付く金物（B・BG）。作れないときは null（FittingNote に理由）。</summary>
+    public BeamFittings? Fittings { get; init; }
+    public string? FittingNote { get; init; }
+
     public static Beam3DModel Error(string beamCode, string message, string csv = "") =>
         new(beamCode, message, csv, "", 0, 0, 0, 0, 0, [], []);
 

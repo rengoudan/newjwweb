@@ -33,14 +33,15 @@ public static class BeamManualHoles
     private const double MarginMm = 1;
 
     /// <summary>
-    /// 単体図の各面の中心線の Y。DrawToJwwwSingle と同じ式（topy = 4 + 2 の上フランジは topy − 0.5、
-    /// ウェブは centery − 1、下フランジは bottomy − 0.5）。
+    /// 単体図（DrawToJwwwSingle）の各面の中心線の Y（図面単位）。DrawToJwwwSingle と同じ式。
+    /// 上＝上フランジ（CSV 右面）、中＝ウェブ（CSV 上面）、下＝下フランジ（CSV 左面）。フランジの幅は梁の幅の区分による。
     /// </summary>
-    public static (double Top, double Center, double Bottom) FaceY()
+    public static (double Top, double Center, double Bottom) FaceY(JwBeam beam)
     {
         const double yconst = 4;
-        double topy = yconst + 2, centery = 0, bottomy = -yconst - 2;
-        return (topy - 0.5, centery - 1, bottomy - 0.5);
+        double flange = (int)beam.WidthType / 100d;
+        double topy = yconst + 1 + flange, bottomy = -yconst - 2;
+        return (topy - flange / 2, -1d, bottomy - flange / 2);
     }
 
     /// <summary>単体図の X 原点（梁の始点の座標）。図の X = 座標 − この値。</summary>
@@ -54,7 +55,7 @@ public static class BeamManualHoles
     public static BeamHoleGeometry Geometry(JwBeam beam)
     {
         var scale = beam.Drawing.Scale > 0 ? beam.Drawing.Scale : 1;
-        var faces = FaceY();
+        var faces = FaceY(beam);
         var canAdd = beam.DirectionType is BeamDirectionType.Horizontal or BeamDirectionType.Vertical;
         double origin = canAdd ? OriginX(beam) : 0;
         double s = beam.StartCenter - origin, e = beam.EndCenter - origin;
@@ -77,27 +78,24 @@ public static class BeamManualHoles
     public static ManualHoleLocation Locate(JwProjectSubData floor, string beamId, ExportSettings settings, ParseSettings? parseSettings,
         double fromStartMm, int kongNum)
     {
-        lock (JwwNative.Sync)
-        {
-            var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId)
-                       ?? throw new InvalidOperationException("梁が見つかりません。");
-            if (beam.DirectionType is not (BeamDirectionType.Horizontal or BeamDirectionType.Vertical))
-                throw new InvalidOperationException("斜めの梁には穴を追加できません。");
+        var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId)
+                   ?? throw new InvalidOperationException("梁が見つかりません。");
+        if (beam.DirectionType is not (BeamDirectionType.Horizontal or BeamDirectionType.Vertical))
+            throw new InvalidOperationException("斜めの梁には穴を追加できません。");
 
-            var g = Geometry(beam);
-            var half = kongNum == 4 ? g.ColumnHalf : 0;
-            var minMm = Math.Ceiling((half * g.MmPerUnit) + MarginMm);
-            var maxMm = Math.Floor((g.EndCenterX - g.StartCenterX - half) * g.MmPerUnit - MarginMm);
-            if (minMm > maxMm) throw new InvalidOperationException("梁が短すぎるため、この穴は追加できません。");
-            var mm = Math.Round(fromStartMm);
-            if (mm < minMm || mm > maxMm)
-                throw new InvalidOperationException($"穴の位置は始芯から {minMm:0}～{maxMm:0} mm の範囲で指定してください。");
+        var g = Geometry(beam);
+        var half = kongNum == 4 ? g.ColumnHalf : 0;
+        var minMm = Math.Ceiling((half * g.MmPerUnit) + MarginMm);
+        var maxMm = Math.Floor((g.EndCenterX - g.StartCenterX - half) * g.MmPerUnit - MarginMm);
+        if (minMm > maxMm) throw new InvalidOperationException("梁が短すぎるため、この穴は追加できません。");
+        var mm = Math.Round(fromStartMm);
+        if (mm < minMm || mm > maxMm)
+            throw new InvalidOperationException($"穴の位置は始芯から {minMm:0}～{maxMm:0} mm の範囲で指定してください。");
 
-            var along = OriginX(beam) + g.StartCenterX + mm / g.MmPerUnit;
-            return beam.DirectionType == BeamDirectionType.Horizontal
-                ? new ManualHoleLocation(along, beam.Center, beam.DirectionType, g.MmPerUnit)
-                : new ManualHoleLocation(beam.Center, along, beam.DirectionType, g.MmPerUnit);
-        }
+        var along = OriginX(beam) + g.StartCenterX + mm / g.MmPerUnit;
+        return beam.DirectionType == BeamDirectionType.Horizontal
+            ? new ManualHoleLocation(along, beam.Center, beam.DirectionType, g.MmPerUnit)
+            : new ManualHoleLocation(beam.Center, along, beam.DirectionType, g.MmPerUnit);
     }
 
     /// <summary>手動追加の穴の種類：4 穴は Center（±Kongjing/2 の 2 列）、2 穴は AddedHole（1 列）。</summary>

@@ -1,11 +1,5 @@
 using JwCore;
 using JwwHelper;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Security.Cryptography.X509Certificates;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -150,12 +144,6 @@ namespace JwShapeCommon
             CenterPoint = new JWPoint();
             CenterPoint.X = Math.Round((TopLeft.X + TopRight.X) / 2.0, 4);
             CenterPoint.Y = Math.Round((TopLeft.Y + BottomLeft.Y) / 2.0, 4);
-        }
-
-        // 计算两点之间的距离
-        private double Distance(JWPoint p1, JWPoint p2)
-        {
-            return Math.Sqrt(Math.Pow(p1.X - p2.X, 2) + Math.Pow(p1.Y - p2.Y, 2));
         }
 
         public bool Contains(double x, double y) => TopLeft.X <= x && x <= TopLeft.X + Width && TopLeft.Y >= y && y >= TopLeft.Y - Height;

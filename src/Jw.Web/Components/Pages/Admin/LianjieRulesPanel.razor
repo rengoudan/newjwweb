@@ -1,0 +1,97 @@
+@using Jw.Application.Settings
+@using JwShapeCommon
+@inject ParseRuleService Service
+@inject UiRunner Ui
+
+@* 連結（BR8）取付点の位置など（旧版「連結の設定」） *@
+<MudPaper Class="jw-card pa-5" Elevation="0" Style="max-width:900px">
+    <MudText Typo="Typo.h6" Class="mb-1">@L["連結（BR8）取付点の位置"]</MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+        @L["「勝方中心線から」＝取付点と勝方の中心線の距離、「孔組中心から」＝敗方の孔組中心（G 孔）から連結孔・取付点までの距離（mm）。BR8 だけが対象です（VPL は対象外）。保存後に取り込んだ図面から反映されます。"]
+    </MudText>
+    @if (_model is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <MudSimpleTable Dense="true" Elevation="0" Class="jw-table jw-rule-table">
+            <thead><tr><th>@L["組み合わせ"]</th><th>@L["勝方中心線から（mm）"]</th><th>@L["孔組中心から（mm）"]</th><th>@L["既定値"]</th></tr></thead>
+            <tbody>
+                    <tr>
+                        <td>@L["勝方 200×100 ／ 敗方 200×100"]</td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W100L100Side" aria-label="勝方 200×100 ／ 敗方 200×100 勝方中心線から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W100L100Along" aria-label="勝方 200×100 ／ 敗方 200×100 孔組中心から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td class="jw-sub">28 ／ 84</td>
+                    </tr>
+                    <tr>
+                        <td>@L["勝方 200×200 ／ 敗方 200×100"]</td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W200L100Side" aria-label="勝方 200×200 ／ 敗方 200×100 勝方中心線から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W200L100Along" aria-label="勝方 200×200 ／ 敗方 200×100 孔組中心から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td class="jw-sub">78 ／ 84</td>
+                    </tr>
+                    <tr>
+                        <td>@L["勝方 200×100 ／ 敗方 200×200"]</td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W100L200Side" aria-label="勝方 200×100 ／ 敗方 200×200 勝方中心線から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W100L200Along" aria-label="勝方 200×100 ／ 敗方 200×200 孔組中心から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td class="jw-sub">28 ／ 134</td>
+                    </tr>
+                    <tr>
+                        <td>@L["勝方 200×200 ／ 敗方 200×200"]</td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W200L200Side" aria-label="勝方 200×200 ／ 敗方 200×200 勝方中心線から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td><MudNumericField T="double" @bind-Value="_model.W200L200Along" aria-label="勝方 200×200 ／ 敗方 200×200 孔組中心から" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></td>
+                        <td class="jw-sub">78 ／ 134</td>
+                    </tr>
+            </tbody>
+        </MudSimpleTable>
+
+        <MudCheckBox T="bool" @bind-Value="_model.Opposite200Always" Color="Color.Primary" Dense="true" Class="mt-3"
+                     Label="@L["200 側に連結がなく 100 側だけにある場合も、敗方 200×200 の値を使う"]" />
+        <MudGrid Spacing="3" Class="mt-1">
+            <MudItem xs="12" sm="4"><MudNumericField T="double" @bind-Value="_model.SamePositionTolerance" Label="@L["両側の敗方の中心線の差（mm 未満＝同じ位置）"]" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" HelperText="@L["同じ位置なら敗方 200×200 の値を優先。0＝しない（既定 10）"]" /></MudItem>
+            <MudItem xs="6" sm="4"><MudNumericField T="double" @bind-Value="_model.CodeDeductionOneEnd" Label="@L["梁符号：芯長の差し引き（片端・mm）"]" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" HelperText="@L["勝方 200×200 に接する敗方の芯長から差し引く量（既定 50）"]" /></MudItem>
+            <MudItem xs="6" sm="4"><MudNumericField T="double" @bind-Value="_model.CodeDeductionBothEnds" Label="@L["梁符号：芯長の差し引き（両端・mm）"]" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" HelperText="@L["両端とも接する場合（既定 100）"]" /></MudItem>
+        </MudGrid>
+
+        <MudDivider Class="my-5" />
+        <MudText Typo="Typo.h6" Class="mb-1">@L["CSV：勝方 200×200 の連結端点孔（右面・左面）の Y 座以降"]</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-2">@L["次の CSV 出力から反映されます（図面の取り込み直しは不要）。"]</MudText>
+        <MudSwitch T="bool" @bind-Value="_model.CsvManual" Color="Color.Primary"
+                   Label="@L["手動で設定する（オフ＝自動：Y = -(孔距/2＋Y 調整量)、横ピッチ＝孔距）"]" />
+        @if (_model.CsvManual)
+        {
+            <MudGrid Spacing="3" Class="mt-1">
+                <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="_model.CsvY" Label="@L["Y 座"]" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="_model.CsvHorizontalCount" Label="@L["横穴数"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1" Max="99" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="_model.CsvHorizontalPitch" Label="@L["横ピッチ"]" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="int" @bind-Value="_model.CsvVerticalCount" Label="@L["縦穴数"]" Variant="Variant.Outlined" Margin="Margin.Dense" Min="1" Max="99" /></MudItem>
+                <MudItem xs="6" sm="3"><MudNumericField T="double" @bind-Value="_model.CsvVerticalPitch" Label="@L["縦ピッチ"]" Step="1" Variant="Variant.Outlined" Margin="Margin.Dense" Min="0" /></MudItem>
+                <MudItem xs="6" sm="3"><MudTextField @bind-Value="_model.CsvMark" Label="@L["マーク番号"]" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+                <MudItem xs="6" sm="3"><MudTextField @bind-Value="_model.CsvFlange" Label="@L["フランジ"]" Variant="Variant.Outlined" Margin="Margin.Dense" /></MudItem>
+            </MudGrid>
+            <MudText Typo="Typo.caption" Color="Color.Secondary">@L["出力例："] <code>(孔径),絶対,先端,(X座),@_model.ToCsvTail().ToCsvTail()</code></MudText>
+        }
+
+        <div class="d-flex mt-4" style="gap:8px">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving" OnClick="SaveAsync">@L["保存"]</MudButton>
+            <MudButton Variant="Variant.Outlined" Disabled="_saving" OnClick="LoadAsync">@L["元に戻す"]</MudButton>
+            <MudButton Variant="Variant.Text" Disabled="_saving" OnClick="() => _model = LianjieRulesInput.From(ParseRules.Default, new LianjieCsvTail())">@L["既定に戻す"]</MudButton>
+        </div>
+    }
+</MudPaper>
+
+@code {
+    private LianjieRulesInput? _model;
+    private bool _saving;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private Task LoadAsync() => Ui.RunAsync(async () => _model = await Service.GetLianjieRulesAsync());
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        await Ui.RunAsync(() => Service.SaveLianjieRulesAsync(_model!), L["保存しました。"]);
+        _saving = false;
+    }
+}

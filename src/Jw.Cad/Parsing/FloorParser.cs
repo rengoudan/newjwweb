@@ -39,6 +39,15 @@ public sealed record ParseOptions
     /// <summary>識別時に退化矩形（面積 0）を除外する（旧版の試験オプション）。</summary>
     public bool ExcludeDegenerateRectangles { get; init; }
 
+    /// <summary>勝方が 200mm 梁のときの勝方と敗方の隙間（mm）。顧客の解析設定。</summary>
+    public double Gap200 { get; init; } = JwConstants.Gjianju;
+    /// <summary>自動解析：継手があるのに切断梁が無いとき、継手の近接距離を広げて判定し直す。</summary>
+    public bool IsAutoParse { get; init; }
+    /// <summary>穴あけ・連結・幅判定の共通規則（システム設定）。</summary>
+    public ParseRules Rules { get; init; } = ParseRules.Default;
+    /// <summary>工事の土台梁符号。他の階の梁に同じ符号が付くと加工で混ざるので、解析で付ける符号はこれを避けて後ろへずらす。</summary>
+    public IReadOnlyList<string> DodaiBeamCodes { get; init; } = [];
+
     /// <summary>转换为解析器使用的不可变设定（未列出的项目取旧版默认值）。</summary>
     public ParseSettings ToSettings() => new()
     {
@@ -60,6 +69,9 @@ public sealed record ParseOptions
         LjCompentType = BraceComponent,
         MinimalStrategy = MinimalStrategy,
         ExcludeDegenerateRectangles = ExcludeDegenerateRectangles,
+        Gap200 = Gap200,
+        IsAutoParse = IsAutoParse,
+        Rules = Rules,
         // 旧版每次导入都在静态值上再加一次补正（导入越多偏差越大）；这里每次从基准值开始只加一次
         MaxBeamScope = JwConstants.MaxBeamScope + BeamScopeOffset,
     };
@@ -90,6 +102,11 @@ public sealed class FloorParseResult
     public required IReadOnlyDictionary<string, int> SuppressedErrors { get; init; }
     public long ElapsedMs { get; init; }
 
+    /// <summary>識別した件数（試行解析の評価に使う）。</summary>
+    public required TrialMetrics Metrics { get; init; }
+    /// <summary>実際に連結を識別できた方式（連結が無ければ null）。設定の方式で 0 件のときは自動でもう一方に切り替わる。</summary>
+    public LianjieParsingMethod? BraceOriginUsed { get; init; }
+
     /// <summary>解析后的画布（第 4 阶段用于预览与导出）。</summary>
     public JwCanvas? Canvas { get; init; }
 }
@@ -101,15 +118,16 @@ public sealed class FloorParseResult
 public static class FloorParser
 {
     public static FloorParseResult Parse(string path, string floorName, ParseOptions options,
-        IProgress<ParseStepInfo>? progress = null, ILogger? logger = null)
+        IProgress<ParseStepInfo>? progress = null, ILogger? logger = null, CancellationToken cancellation = default)
     {
         var model = new JwProjectPathModel
         {
             Path = path,
             FloorName = floorName,
             MainData = new JwProjectMainData { Id = 0, ProjectName = "" },
+            DodaiBeamCodes = [.. options.DodaiBeamCodes],
         };
-        var handle = new JwFileHandle(model, options.ToSettings(), logger);
+        var handle = new JwFileHandle(model, options.ToSettings(), logger) { Cancellation = cancellation };
         if (progress is not null)
             handle.Progress = new SyncProgress<ParseProgress>(p => progress.Report(new ParseStepInfo(
                 p.Index, p.Total, p.StepName, p.Status.ToString(), p.ElapsedMs, p.Summary)));
@@ -139,6 +157,8 @@ public static class FloorParser
             SuppressedErrors = new Dictionary<string, int>(handle.SuppressedErrors),
             ElapsedMs = sw.ElapsedMilliseconds,
             Canvas = canvas,
+            Metrics = ParseTrials.Measure(handle),
+            BraceOriginUsed = handle.LianjieMethodUsed,
         };
     }
 

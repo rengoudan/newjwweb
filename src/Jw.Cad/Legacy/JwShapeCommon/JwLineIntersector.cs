@@ -1,10 +1,4 @@
 using NetTopologySuite.Algorithm;
-using NetTopologySuite.Geometries;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -61,7 +55,6 @@ namespace JwShapeCommon
 
 
             JWPoint p = null;
-            double z = double.NaN;
             if (Pq1 == 0 || Pq2 == 0 || Qp1 == 0 || Qp2 == 0)
             {
 

@@ -26,6 +26,8 @@ public class JwDbContext(DbContextOptions<JwDbContext> options)
     public DbSet<Jw.Domain.Files.StoredFile> StoredFiles => Set<Jw.Domain.Files.StoredFile>();
     public DbSet<Jw.Domain.Common.SystemSetting> SystemSettings => Set<Jw.Domain.Common.SystemSetting>();
     public DbSet<Jw.Domain.Projects.DrawingStyle> DrawingStyles => Set<Jw.Domain.Projects.DrawingStyle>();
+    public DbSet<DodaiBeamCode> DodaiBeamCodes => Set<DodaiBeamCode>();
+    public DbSet<ProjectView3D> ProjectViews3D => Set<ProjectView3D>();
     public DbSet<JwCore.JwBeamData> FloorBeams => Set<JwCore.JwBeamData>();
     public DbSet<JwCore.JwHoleData> FloorHoles => Set<JwCore.JwHoleData>();
     public DbSet<JwCore.JwBeamVerticalData> FloorBeamVerticals => Set<JwCore.JwBeamVerticalData>();
@@ -105,6 +107,7 @@ public class JwDbContext(DbContextOptions<JwDbContext> options)
         {
             e.ToTable("CustomerParseSettings");
             e.HasIndex(s => s.CustomerId).IsUnique();
+            e.Property(s => s.Gap200).HasDefaultValue(5d).HasSentinel(5d);
         });
 
         b.Entity<Project>(e =>
@@ -196,6 +199,22 @@ public class JwDbContext(DbContextOptions<JwDbContext> options)
             e.HasIndex(s => s.LastUsed);
         });
 
+        b.Entity<DodaiBeamCode>(e =>
+        {
+            e.ToTable("DodaiBeamCodes");
+            e.Property(d => d.BeamCode).HasMaxLength(50).IsRequired();
+            e.HasOne(d => d.Project).WithMany().HasForeignKey(d => d.ProjectId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(d => new { d.ProjectId, d.BeamCode }).IsUnique();
+        });
+
+        b.Entity<ProjectView3D>(e =>
+        {
+            e.ToTable("ProjectViews3D");
+            e.HasKey(v => v.ProjectId);
+            e.Property(v => v.ModifiedByName).HasMaxLength(100);
+            e.HasOne(v => v.Project).WithOne().HasForeignKey<ProjectView3D>(v => v.ProjectId).OnDelete(DeleteBehavior.Cascade);
+        });
+
         MapParseResults(b);
         ApplyConventions(b);
     }
@@ -233,9 +252,17 @@ public class JwDbContext(DbContextOptions<JwDbContext> options)
 
         b.Entity<JwCore.JwBeamData>(e =>
         {
+            // 後から増えた列の既定値：以前に取り込んだ階の出力が変わらないよう、旧版と同じ値（幅 100・隙間 5）にする。
+            // 既定値と同じ値でも必ず書き込む（EF は CLR の既定値だけを「未設定」とみなすため、番兵を既定値に合わせる）
+            e.Property(x => x.SectionWidth).HasDefaultValue(100d).HasSentinel(100d);
+            e.Property(x => x.WidthType).HasDefaultValue(JwCore.BeamWidthType.W100).HasSentinel(JwCore.BeamWidthType.W100);
+            e.Property(x => x.StartGOffset).HasDefaultValue(55d).HasSentinel(55d);
+            e.Property(x => x.EndGOffset).HasDefaultValue(55d).HasSentinel(55d);
+            e.Property(x => x.RawInitialBeamCode).HasDefaultValue("").HasSentinel("");
             e.HasMany(x => x.JwHoles).WithOne(h => h.JwBeamData).HasForeignKey(h => h.JwBeamDataId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.JwBeamVerticalDatas).WithOne(v => v.JwBeamData).HasForeignKey(v => v.JwBeamDataId).OnDelete(DeleteBehavior.Cascade);
         });
+        b.Entity<JwCore.JwHoleData>().Property(x => x.PairPitch).HasDefaultValue(56d).HasSentinel(56d);
         b.Entity<JwCore.JwAddedHoleMarkData>().HasIndex(x => x.JwBeamDataId);
     }
 

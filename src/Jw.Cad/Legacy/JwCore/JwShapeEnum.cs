@@ -1,9 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwCore
 {
@@ -233,7 +228,7 @@ namespace JwCore
         AddedHole = 4,//指标识额外需要增加的孔
         Lianjie=5,//2026年7月17日 连接线打的孔
         DownPillar = 6,
-        Manual = 7,//2026年12月6日 梁プレビューで手動追加した孔（旧版 jwtest 梁画面と同じ）。预览中用其他颜色显示，含此孔的梁在图上标记
+        Manual = 7,//2026年12月4日 梁画面（NewJwBeamForm）で手動追加した孔。预览中用其他颜色显示，含此孔的梁在图上标记
     }
 
     /// <summary>
@@ -298,6 +293,16 @@ namespace JwCore
     {
         A29 = 29,
         A35 = 35,
+    }
+
+    /// <summary>
+    /// 2026年12月1日 梁の幅の区分（設計図上の梁の幅、mm）。
+    /// 100 は H-200x100 系、200 は H-200x200 系。具体的な型番は予算作成時に基礎データから選ぶ。
+    /// </summary>
+    public enum BeamWidthType
+    {
+        W100 = 100,
+        W200 = 200,
     }
 
     /// <summary>

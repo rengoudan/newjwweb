@@ -1,0 +1,133 @@
+@using Jw.Application.Floors
+@using Jw.Cad.Export
+@inject ExportService Service
+@inject UiRunner Ui
+@inject IJSRuntime JS
+
+@* 工事の一括出力・CSV 出力の指定（旧版 BatchExportForm / CsvExportForm） *@
+<MudDialog>
+    <DialogContent>
+        @if (_result is null)
+        {
+            <MudGrid Spacing="4">
+                @if (!CsvOnly)
+                {
+                    <MudItem xs="12" sm="5">
+                        <MudText Typo="Typo.subtitle2">@L["出力する種類"]</MudText>
+                        @foreach (var k in AllKinds)
+                        {
+                            <MudCheckBox T="bool" Value="_kinds.Contains(k)" ValueChanged="on => Toggle(_kinds, k, on)" Dense="true" Color="Color.Primary" Label="@KindLabel(k)" />
+                        }
+                    </MudItem>
+                }
+                <MudItem xs="12" sm="@(CsvOnly ? 12 : 7)">
+                    <div class="d-flex align-center" style="gap:12px">
+                        <MudText Typo="Typo.subtitle2">@L["出力する階（チェックした順に出力）"]</MudText>
+                        <MudLink Typo="Typo.body2" OnClick="SelectAll">@L["すべて選択"]</MudLink>
+                        <MudLink Typo="Typo.body2" OnClick="() => _floors.Clear()">@L["すべて解除"]</MudLink>
+                    </div>
+                    <div class="jw-export-floors">
+                        @foreach (var f in Sorted)
+                        {
+                            <MudCheckBox T="bool" Value="_floors.Contains(f.Id)" ValueChanged="on => Toggle(_floors, f.Id, on)" Dense="true" Color="Color.Primary" Label="@f.Name" />
+                        }
+                    </div>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @(_floors.Count == 0 ? L["出力順：（階が選ばれていません）"] : L["出力順："] + string.Join(" → ", _floors.Select(id => Floors.First(f => f.Id == id).Name)))
+                    </MudText>
+                </MudItem>
+            </MudGrid>
+
+            @if (Kinds.Contains(FloorExportKind.BeamCsv))
+            {
+                <MudText Typo="Typo.subtitle2" Class="mt-4">@L["梁製造CSV の出力方法（複数の階）"]</MudText>
+                <MudRadioGroup T="CsvBatchMode" @bind-Value="_csvMode" Disabled="_floors.Count < 2">
+                    <div class="d-flex flex-column">
+                        <MudRadio T="CsvBatchMode" Value="CsvBatchMode.PerFloor" Dense="true" Color="Color.Primary">@L["階ごとに別ファイル"]</MudRadio>
+                        <MudRadio T="CsvBatchMode" Value="CsvBatchMode.PerFloorContinue" Dense="true" Color="Color.Primary">@L["階ごとに別ファイル（連番を前の階のファイルから続ける）"]</MudRadio>
+                        <MudRadio T="CsvBatchMode" Value="CsvBatchMode.Single" Dense="true" Color="Color.Primary">@L["1 つのファイルにまとめる（連番は階をまたいで続く）"]</MudRadio>
+                    </div>
+                </MudRadioGroup>
+            }
+        }
+        else
+        {
+            <MudAlert Severity="@(_result.Failed > 0 || _result.File is null ? Severity.Warning : Severity.Success)" Dense="true" Class="mb-3">
+                @(_result.File is null ? L["出力できるものがありませんでした。"] : "") @string.Format(L["成功 {0} 件・スキップ {1} 件・失敗 {2} 件"], _result.Succeeded, _result.Skipped, _result.Failed)
+            </MudAlert>
+            <div class="jw-parse-log">
+                @foreach (var line in _result.Log)
+                {
+                    <div>@line</div>
+                }
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (_result is null)
+        {
+            <MudButton OnClick="() => MudDialog.Cancel()" Disabled="_busy">@L["キャンセル"]</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _floors.Count == 0 || Kinds.Count == 0)" OnClick="ExportAsync">
+                @(_busy ? L["出力しています…"] : L["出力"])
+            </MudButton>
+        }
+        else
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => MudDialog.Close(DialogResult.Ok(true))">@L["閉じる"]</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private static readonly FloorExportKind[] AllKinds =
+        [FloorExportKind.BeamJw, FloorExportKind.TopPlan, FloorExportKind.BottomPlan, FloorExportKind.BracePlan, FloorExportKind.KanamonoPlan, FloorExportKind.BeamCsv];
+
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public Guid ProjectId { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<FloorListItem> Floors { get; set; } = [];
+    /// <summary>梁製造 CSV だけの画面（種類を選ばせない）。</summary>
+    [Parameter] public bool CsvOnly { get; set; }
+
+    private readonly List<FloorExportKind> _kinds = [.. AllKinds];
+    private readonly List<Guid> _floors = [];
+    private CsvBatchMode _csvMode;
+    private ProjectExportResult? _result;
+    private bool _busy;
+
+    private IReadOnlyList<FloorExportKind> Kinds => CsvOnly ? [FloorExportKind.BeamCsv] : _kinds;
+    private IEnumerable<FloorListItem> Sorted => Floors.OrderBy(f => f.Name, StringComparer.Ordinal);
+
+    protected override void OnInitialized() => SelectAll();
+
+    private void SelectAll() => _floors.AddRange(Sorted.Select(f => f.Id).Where(id => !_floors.Contains(id)).ToList());
+
+    private static void Toggle<T>(List<T> list, T item, bool on)
+    {
+        list.Remove(item);
+        if (on) list.Add(item); // 最後にチェックしたものを最後に出力する
+    }
+
+    private string KindLabel(FloorExportKind k) => k switch
+    {
+        FloorExportKind.BeamJw => L["梁JW（梁ごとの図）"],
+        FloorExportKind.TopPlan => L["番付図上JW"],
+        FloorExportKind.BottomPlan => L["番付図下JW"],
+        FloorExportKind.KanamonoPlan => L["金物伏図JW"],
+        _ => L[ExportService.KindName(k)],
+    };
+
+    private async Task ExportAsync()
+    {
+        _busy = true;
+        ProjectExportResult? result = null;
+        var ok = await Ui.RunAsync(async () => result = await Service.ExportProjectAsync(ProjectId, new ProjectExportRequest(Kinds, _floors.ToList(), _csvMode)));
+        if (ok && result!.File is { } file)
+        {
+            using var stream = new MemoryStream(file.Content);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("jwDownload", file.FileName, streamRef);
+        }
+        _busy = false;
+        if (ok) _result = result;
+    }
+}

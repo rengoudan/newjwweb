@@ -4,6 +4,9 @@ namespace JwShapeCommon.ColorInference;
 public static class ColorRoles
 {
     public const string Beam = "梁", Pillar = "柱", Cutting = "切断", DownPillar = "下階柱", Lianjie = "連結", PillarText = "柱符号";
+
+    /// <summary>2026年12月4日 追加の穴（解析設定画面では「追加の穴」）。下階柱と同じ × の形なので、梁の中心線上の × の色の組で区別する。</summary>
+    public const string AddedHole = "追加の穴";
 }
 
 /// <summary>
@@ -15,7 +18,8 @@ public static class ColorRoles
 ///   2) 以降はすべて梁を基準に判定する
 ///      柱    ：梁の上にある小さな正方形（solid、三角形 2 枚の正方形、または線で囲んだ正方形）
 ///      切断  ：梁の上にある、正方形にならない単独の三角形（solid または 3 本線）
-///      下階柱：梁の上にある、等長の短い斜線 2 本が中点で交わる「×」
+///      下階柱：梁の上にある、等長の短い斜線 2 本が中点で交わる「×」（2026年12月4日 梁中心線上の × が 2 色のとき多い方）
+///      追加の穴：梁中心線上の × の色が 2 色のとき、少ない方（下階柱と同じ形のため、色の組の数で区別する）
 ///      連結  ：両端が梁に載っている長い斜線
 ///      柱符号：柱の近くにある短い文字
 ///   3) 各用途で得点の最も高い色を採用。根拠が少なければ「なし」。
@@ -44,6 +48,16 @@ public sealed partial class JwwColorInference
     public List<Rect> Beams = new();
     public List<CPoint> PillarCenters = new();
     public List<Role> Roles = new();
+
+    /// <summary>梁の中心線上にある × の色ごとの個数（2026年12月4日）。多い順。</summary>
+    public sealed record CrossGroup(int Color, int Count);
+
+    /// <summary>
+    /// 2026年12月4日 交叉線（×）の中心が梁の中心線上にある図形を色ごとに分組した結果（多い順）。
+    /// 下階柱と追加の穴は同じ形なので、ちょうど 2 組なら多い方を下階柱、少ない方を追加の穴とする（Run）。
+    /// 解析後に利用者が組ごとの役割を変えられるよう、解析画面にも渡す。
+    /// </summary>
+    public List<CrossGroup> CenterCrossGroups = new();
 
     /// <summary>候補 1 件（色と描き方）。Score は推定の得点（大きいほど有力）。</summary>
     public sealed record Candidate(int Color, string? Method, double Score, string Evidence);
@@ -334,7 +348,12 @@ public sealed partial class JwwColorInference
 
         // ---- 4) 下階柱（BR）：梁上の「×」
         //   × は柱の位置に描かれるのが普通なので位置では除外しない。柱色の × は「柱の正方形の対角線」なので候補から外す
-        var crossCand = colors.Where(c => c != beam.c && c != pillarColor).Select(c =>
+        // 2026年12月4日 梁の中心線上の × は色ごとに数える（下階柱と追加の穴は同じ形。CenterCrossGroups）。
+        // 中心線との差は梁幅の数％（作図の誤差）まで許す。
+        double ctol = Math.Max(bw * 0.03, Real(2));
+        bool OnCenter(CPoint p) => Beams.Any(r => r.Contains(p, tol) &&
+            Math.Abs(r.Horizontal ? p.Y - (r.Y1 + r.Y2) / 2 : p.X - (r.X1 + r.X2) / 2) <= ctol);
+        var crossInfo = colors.Where(c => c != beam.c && c != pillarColor).Select(c =>
         {
             var crosses = Crosses(_d.Sens.Where(s => s.Color == c && !s.IsH && !s.IsV && s.Len <= Real(800)).ToList());
             int on = crosses.Count(OnBeam);
@@ -342,15 +361,32 @@ public sealed partial class JwwColorInference
             // 純度：× のうち梁の上にある割合（ハッチング・網掛けの × が多い色は大きく割り引く）
             double pur = Purity(on, crosses.Count);
             SetPurity(ColorRoles.DownPillar, c, pur);
-            return (c, score: on * pur, on, total: crosses.Count);
-        }).Where(x => x.on > 0).OrderByDescending(x => x.score).ToList();
+            return (c, score: on * pur, on, total: crosses.Count, center: crosses.Count(OnCenter));
+        }).ToList();
+        var crossCand = crossInfo.Where(x => x.on > 0).OrderByDescending(x => x.score).ToList();
         AddCandidates(ColorRoles.DownPillar, crossCand.Select(x => new Candidate(x.c, null, x.score, $"梁上の × {x.on}（全 × {x.total}）")));
-        if (crossCand.Count > 0 && crossCand[0].on >= 2)
+        CenterCrossGroups = crossInfo.Where(x => x.center > 0).Select(x => new CrossGroup(x.c, x.center))
+            .OrderByDescending(g => g.Count).ToList();
+        // 2 組のときだけ判定：多い方が下階柱、少ない方が追加の穴（同数なら決められないので従来の判定に任せる）
+        if (CenterCrossGroups.Count == 2 && CenterCrossGroups[0].Count != CenterCrossGroups[1].Count)
         {
-            var x = crossCand[0];
-            AddRole(new Role("下階柱", x.c, x.score, crossCand.Skip(1).FirstOrDefault().score, $"梁上の × {x.on}（全 × {x.total}）", null, PurityOf(ColorRoles.DownPillar, x.c)));
+            var big = CenterCrossGroups[0]; var small = CenterCrossGroups[1];
+            AddRole(new Role(ColorRoles.DownPillar, big.Color, big.Count, small.Count,
+                $"梁中心線上の × の色 2 組の多い方（{big.Count} 個。少ない方は追加の穴 lc{small.Color}）", null, PurityOf(ColorRoles.DownPillar, big.Color)));
+            AddRole(new Role(ColorRoles.AddedHole, small.Color, small.Count, 0,
+                $"梁中心線上の × の色 2 組の少ない方（{small.Count} 個。多い方は下階柱 lc{big.Color}）"));
         }
-        else AddRole(new Role("下階柱", -1, 0, 0, "梁上の × なし"));
+        else
+        {
+            if (crossCand.Count > 0 && crossCand[0].on >= 2)
+            {
+                var x = crossCand[0];
+                AddRole(new Role("下階柱", x.c, x.score, crossCand.Skip(1).FirstOrDefault().score, $"梁上の × {x.on}（全 × {x.total}）", null, PurityOf(ColorRoles.DownPillar, x.c)));
+            }
+            else AddRole(new Role("下階柱", -1, 0, 0, "梁上の × なし"));
+            AddRole(new Role(ColorRoles.AddedHole, -1, 0, 0,
+                CenterCrossGroups.Count == 0 ? "梁中心線上の × なし" : $"梁中心線上の × の色が {CenterCrossGroups.Count} 組（2 組のときだけ判定）"));
+        }
 
         // ---- 5) 連結：両端が梁に載る長い斜線（1m 以上）
         var ljCand = colors.Where(c => c != beam.c).Select(c =>

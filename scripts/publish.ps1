@@ -1,25 +1,19 @@
 ﻿# 发布 Jw.Web（IIS 用，Release，win-x64，依赖框架）。
-# 用法：./scripts/publish.ps1 [-Output publish\Jw.Web] [-SkipNative]
-# 先编译 native JwwHelper（需要 VS + C++ MFC），再 dotnet publish，最后检查 IIS 运行必需的文件是否都在。
+# 用法：./scripts/publish.ps1 [-Output publish\Jw.Web]
+# dotnet publish 后检查 IIS 运行必需的文件是否都在。
 param(
-    [string]$Output = (Join-Path $PSScriptRoot '..\publish\Jw.Web'),
-    [switch]$SkipNative
+    [string]$Output = (Join-Path $PSScriptRoot '..\publish\Jw.Web')
 )
 $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '..')
-
-if (-not $SkipNative) {
-    & (Join-Path $PSScriptRoot 'build-native.ps1') -Configuration Release
-    if ($LASTEXITCODE -ne 0) { throw 'native JwwHelper 编译失败' }
-}
 
 if (Test-Path $Output) { Remove-Item -Recurse -Force $Output }
 dotnet publish (Join-Path $root 'src\Jw.Web\Jw.Web.csproj') -c Release -r win-x64 --self-contained false -o $Output -p:UseAppHost=true
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish 失败' }
 
-# IIS 上运行必需：原生 JwwHelper、C++/CLI 加载器 Ijwhost、JW 图纸模板、web.config（ASP.NET Core Module）
+# IIS 上运行必需：JwwHelper、JW 图纸模板、web.config（ASP.NET Core Module）
 $required = @(
-    'Jw.Web.dll', 'web.config', 'JwwHelper.dll', 'Ijwhost.dll',
+    'Jw.Web.dll', 'web.config', 'JwwHelper.dll',
     'Templates\template100.jww', 'Templates\template150.jww', 'Templates\template200.jww'
 )
 $missing = $required | Where-Object { -not (Test-Path (Join-Path $Output $_)) }

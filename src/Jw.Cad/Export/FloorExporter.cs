@@ -26,12 +26,13 @@ public enum FloorExportKind
     BracePlan,
     /// <summary>梁製造 CSV。</summary>
     BeamCsv,
+    /// <summary>金物伏図（梁の伏図に B・BG 金物を赤で重ねた図）。</summary>
+    KanamonoPlan,
 }
 
 /// <summary>
 /// 階データから各種ファイルを作る（旧版 NewProjectMainPage の SaveSubBeamsTo / SaveSubTopCanvasTo / SaveSubBottomCanvasTo /
 /// SaveSubCanvasLinesTo / ExportCsv と同じ処理）。フォルダ選択や書き込み先の決定は呼び出し側（Web）が行う。
-/// JW 図面の書き出しには原生 JwwHelper を使うため、<see cref="JwwNative.Sync"/> で直列化する。
 /// </summary>
 public static class FloorExporter
 {
@@ -43,8 +44,7 @@ public static class FloorExporter
     /// <param name="parseSettings">该层导入时的解析设定（旧版用的是“最后一次解析”留在静态变量里的设定）。</param>
     public static IReadOnlyList<ExportFile> Export(JwProjectSubData floor, FloorExportKind kind, ExportSettings settings, ParseSettings? parseSettings = null)
     {
-        // JwwData（原生ラッパー）の生成も含めて直列化する。生成だけをロック外で行うと、並行する読み込みと衝突して SEHException になる。
-        lock (JwwNative.Sync) return ExportCore(floor, kind, settings, parseSettings);
+        return ExportCore(floor, kind, settings, parseSettings);
     }
 
     /// <summary>
@@ -53,40 +53,34 @@ public static class FloorExporter
     /// </summary>
     public static string? BeamProcessCsv(JwProjectSubData floor, string beamId, ExportSettings settings, ParseSettings? parseSettings = null)
     {
-        lock (JwwNative.Sync)
-        {
-            var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId);
-            return beam is { HasCsv: true } ? beam.ToProcessCsv() : null;
-        }
+        var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId);
+        return beam is { HasCsv: true } ? beam.ToProcessCsv() : null;
     }
 
     /// <summary>梁 1 本の出力（旧版 NewJwBeamForm の「JW 図」「CSV」ボタン）。梁が無ければ null。</summary>
     public static ExportFile? ExportBeam(JwProjectSubData floor, string beamId, BeamExportKind kind, ExportSettings settings, ParseSettings? parseSettings = null)
     {
-        lock (JwwNative.Sync)
+        var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId);
+        if (beam is null) return null;
+        switch (kind)
         {
-            var beam = floor.DataToCanvas(settings, parseSettings).Beams.FirstOrDefault(b => b.Id == beamId);
-            if (beam is null) return null;
-            switch (kind)
+            case BeamExportKind.Jw:
             {
-                case BeamExportKind.Jw:
-                {
-                    // 旧版：梁の単体図（DrawToJwwwSingle）を、階と同じ縮尺のテンプレートで書き出す
-                    var datas = beam.DrawToJwwwSingle();
-                    if (datas.Count == 0) throw new InvalidOperationException("梁の図がありません。");
-                    return WriteJww(floor, $"{beam.BeamCode}.jww", datas);
-                }
-                case BeamExportKind.Csv:
-                {
-                    // 旧版 ExportCsv：加工機用の CSV（Shift-JIS）。階名・連番 1 は梁画面と同じ
-                    if (!beam.HasCsv) throw new InvalidOperationException("CSV に出力しない梁です（CSV 出力を有効にしてください）。");
-                    var csv = beam.ToProcessCsv(floor.FloorName ?? "", "", 1);
-                    if (string.IsNullOrEmpty(csv)) throw new InvalidOperationException("CSV に出力する内容がありません。");
-                    return new ExportFile($"{beam.BeamCode}-3015-2.csv", ShiftJis.GetBytes(csv));
-                }
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(kind));
+                // 旧版：梁の単体図（DrawToJwwwSingle）を、階と同じ縮尺のテンプレートで書き出す
+                var datas = beam.DrawToJwwwSingle();
+                if (datas.Count == 0) throw new InvalidOperationException("梁の図がありません。");
+                return WriteJww(floor, $"{beam.BeamCode}.jww", datas);
             }
+            case BeamExportKind.Csv:
+            {
+                // 旧版 ExportCsv：加工機用の CSV（Shift-JIS）。階名・連番 1 は梁画面と同じ
+                if (!beam.HasCsv) throw new InvalidOperationException("CSV に出力しない梁です（CSV 出力を有効にしてください）。");
+                var csv = beam.ToProcessCsv(floor.FloorName ?? "", "", 1);
+                if (string.IsNullOrEmpty(csv)) throw new InvalidOperationException("CSV に出力する内容がありません。");
+                return new ExportFile($"{beam.BeamCode}-3015-2.csv", ShiftJis.GetBytes(csv));
+            }
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind));
         }
     }
 
@@ -102,9 +96,37 @@ public static class FloorExporter
                 ? throw new InvalidOperationException("この階にはブレースデータがありません。")
                 : [WriteJww(floor, $"{floor.FloorName}_ブレース施工図.jww", Bind(canvas).DrawLinesToJww())],
             FloorExportKind.BeamCsv => [BeamCsv(floor, canvas)],
+            // 旧版と同じく、孔伏図用の BindDrawOtherEvent は呼ばない
+            FloorExportKind.KanamonoPlan => canvas.Beams.Count == 0
+                ? throw new InvalidOperationException("この階には梁がありません。")
+                : [WriteJww(floor, $"{floor.FloorName}_金物伏図.jww", canvas.DrawKanamonoToJww())],
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
     }
+
+    /// <summary>
+    /// 複数階の CSV 用：連番を start から付けて梁のブロックを作る（withHeader = false ならファイル頭を付けない）。
+    /// next は次の番号。1 本も出力しなければ next == start。
+    /// </summary>
+    public static string BeamCsvText(JwProjectSubData floor, ExportSettings settings, ParseSettings? parseSettings, int start, bool withHeader, out int next)
+    {
+        next = start;
+        if (floor.JwBeamDatas.Count == 0) return "";
+        var canvas = floor.DataToCanvas(settings, parseSettings);
+        return canvas.Beams.Count == 0 ? "" : canvas.ToProcessCsv(start, withHeader, out next);
+    }
+
+    /// <summary>CSV の文字列をファイルの内容にする（Shift-JIS）。</summary>
+    public static byte[] CsvBytes(string csv) => ShiftJis.GetBytes(csv);
+
+    /// <summary>
+    /// 出力に失敗した理由。梁の中心点・連結の元の端点を保存していなかった頃に解析した階は図に戻せない（NullReferenceException）ので、対処がわかる文にする。
+    /// </summary>
+    public static string ErrorText(JwProjectSubData floor, Exception ex) =>
+        ex is NullReferenceException
+        && (floor.JwBeamDatas.Any(b => b.CenterPoint == null) || floor.JwLianjieDatas.Any(l => l.StartOriginal == null || l.EndOriginal == null))
+            ? "古いバージョンで解析したデータのため表示・出力できません（図面を取り込み直してください）"
+            : ex.Message;
 
     private static JwCanvas Bind(JwCanvas canvas)
     {
@@ -144,13 +166,10 @@ public static class FloorExporter
         var temp = Path.Combine(Path.GetTempPath(), $"jw-export-{Guid.NewGuid():N}.jww");
         try
         {
-            lock (JwwNative.Sync)
-            {
-                using var writer = new JwwHelper.JwwWriter();
-                writer.InitHeader(template);
-                foreach (var d in datas) writer.AddData(d);
-                writer.Write(temp);
-            }
+            using var writer = new JwwHelper.JwwWriter();
+            writer.InitHeader(template);
+            foreach (var d in datas) writer.AddData(d);
+            writer.Write(temp);
             return new ExportFile(SafeName(fileName), File.ReadAllBytes(temp));
         }
         finally

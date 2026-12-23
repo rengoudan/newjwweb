@@ -1,5 +1,5 @@
 ﻿# 在 IIS 上首次配置 Jw.Web（需要管理员权限，在服务器上执行）。
-# 前提：已复制 publish.ps1 的输出到 -SitePath；已安装 ASP.NET Core 10 Hosting Bundle、VC++ 2015-2022 x64 运行库、IIS WebSocket 协议。
+# 前提：已复制 publish.ps1 的输出到 -SitePath；已安装 ASP.NET Core 10 Hosting Bundle、IIS WebSocket 协议。
 # 用法示例：
 #   ./install-iis.ps1 -SitePath D:\Sites\JwWeb -DataRoot D:\JwData -Port 80 `
 #       -ConnectionString "Server=.;Database=NewJwWeb;Trusted_Connection=True;TrustServerCertificate=True"
@@ -25,8 +25,6 @@ $failed = $false
 Test-Prerequisite 'IIS' (Test-Path "$env:windir\System32\inetsrv\appcmd.exe") 'IIS（Web サーバー）をインストールしてください'
 Test-Prerequisite 'ASP.NET Core Module V2（Hosting Bundle）' `
     (Test-Path "$env:ProgramFiles\IIS\Asp.Net Core Module\V2\aspnetcorev2.dll") 'ASP.NET Core 10 Hosting Bundle をインストールしてください'
-$vc = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
-Test-Prerequisite 'VC++ 2015-2022 x64 ランタイム（MFC を含む）' ($null -ne $vc -and $vc.Installed -eq 1) 'vc_redist.x64.exe をインストールしてください'
 Test-Prerequisite 'IIS WebSocket プロトコル' (Test-Path "$env:windir\System32\inetsrv\iiswsock.dll") 'Blazor Server の通信に必要です（Windows の機能 → WebSocket プロトコル）'
 Test-Prerequisite '発行ファイル' ((Test-Path (Join-Path $SitePath 'Jw.Web.dll')) -and (Test-Path (Join-Path $SitePath 'JwwHelper.dll'))) "$SitePath に publish.ps1 の出力をコピーしてください"
 if ($failed) { throw '前提条件を満たしていません。上の [NG] を解消してから再実行してください。' }
@@ -47,7 +45,7 @@ Set-ItemProperty $pool -Name enable32BitAppOnWin64 -Value $false
 Set-ItemProperty $pool -Name startMode -Value 'AlwaysRunning'
 Set-ItemProperty $pool -Name processModel.idleTimeout -Value ([TimeSpan]::Zero)
 Set-ItemProperty $pool -Name processModel.loadUserProfile -Value $true
-# 原生 JwwHelper は同時に 1 つしか処理できない（アプリ内で直列化）。ワーカープロセスは 1 つのまま
+# 解析ジョブとその進捗はワーカープロセスのメモリ上にあるため、プロセスは 1 つのまま
 Set-ItemProperty $pool -Name processModel.maxProcesses -Value 1
 
 # ---- サイト ----

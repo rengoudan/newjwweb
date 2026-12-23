@@ -26,8 +26,8 @@ namespace JwShapeCommon
         /// <summary>下階柱記号の線色番号。</summary>
         public int BRParseColore { get; init; } = 1;
 
-        /// <summary>識別範囲エラー。</summary>
-        public double NearSpliteMax { get; init; } = 1;
+        /// <summary>識別範囲エラー（継手の近接距離）。自動解析で切断梁が見つからないときだけ、判定中に一時的に広げる（JwFileHandle.Cutting.cs）。</summary>
+        public double NearSpliteMax { get; set; } = 1;
         /// <summary>梁の識別範囲（基準値 + 導入時の補正）。</summary>
         public double MaxBeamScope { get; init; } = JwConstants.MaxBeamScope;
 
@@ -43,6 +43,22 @@ namespace JwShapeCommon
         public bool MinimalStrategy { get; init; }
         /// <summary>識別時に退化矩形（面積 0）を除外する。</summary>
         public bool ExcludeDegenerateRectangles { get; init; }
+
+        /// <summary>勝方が 200mm 梁のときの勝方と敗方の隙間（mm）。顧客の解析設定。旧版 JwFileConsts.Gjianju200。</summary>
+        public double Gap200 { get; init; } = JwConstants.Gjianju;
+
+        /// <summary>自動解析（設定を図面に合わせて調整してよい）。継手があるのに切断梁が無いとき、継手の近接距離を広げて判定し直す。</summary>
+        public bool IsAutoParse { get; init; }
+
+        /// <summary>穴あけ・連結・幅判定の共通規則（顧客に関係しない）。旧版は appconfig.json。</summary>
+        public ParseRules Rules { get; init; } = ParseRules.Default;
+
+        /// <summary>
+        /// G 端：勝方の中心線から敗方の端面までの距離（mm）= 勝方の公称幅/2 + 隙間。勝方 100 → 55、勝方 200 → 100 + Gap200。
+        /// 公称幅を使うのは、図面の測定誤差（99.99 など）で孔位置がずれないようにするため。
+        /// </summary>
+        public double WinnerGOffset(BeamWidthType winner) =>
+            (int)winner / 2.0 + (winner == BeamWidthType.W200 ? Gap200 : JwConstants.Gjianju);
 
         /// <summary>导出等不做识别的场合使用的默认设定。</summary>
         public static ParseSettings Default { get; } = new();
@@ -60,6 +76,12 @@ namespace JwShapeCommon
 
         /// <summary>梁製造 CSV の Y 方向調整（mm）。旧版 Csv.Ytiaozheng。</summary>
         public double CsvYAdjust { get; init; }
+
+        /// <summary>梁製造 CSV の穴位置（先端からの距離）に小数を許可する。false なら整数に四捨五入。旧版 Csv.AllowDecimal。</summary>
+        public bool CsvAllowDecimal { get; init; } = true;
+
+        /// <summary>200×200 勝方の連結端点孔の CSV 行（Y 座以降）。旧版 LianjieOffsets.Winner200Csv*。</summary>
+        public LianjieCsvTail Winner200LianjieCsv { get; init; } = new();
 
         public static ExportSettings Default { get; } = new();
     }
@@ -85,6 +107,12 @@ namespace JwShapeCommon
 
         /// <summary>按缩尺保留的小数位数。旧版 JwFileConsts.JiangjingduInt。</summary>
         public int Precision { get; }
+
+        /// <summary>
+        /// 梁の幅・高さを丸める桁数（Precision - 2、Math.Round が受け付ける 0～15 に収める）。
+        /// 縮尺が 1/100 より大きい図面（1/50 など）では負になり「梁線の変換」で例外になっていた。旧版 JwFileConsts.SizeRoundDigits。
+        /// </summary>
+        public int SizeRoundDigits => Math.Clamp(Precision - 2, 0, 15);
 
         public ParseSettings Settings { get; }
 

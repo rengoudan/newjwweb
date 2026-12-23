@@ -95,6 +95,7 @@ public sealed class LegacyImporter(IAppDbContextFactory dbFactory, IAuditLogger 
             s.PickPrecision = r.Int("PickPrecision");
             s.Gap = r.Double("JwJianxi");
             s.Scale = r.Double("JwScale");
+            if (r["Gap200"] is not null) s.Gap200 = r.Double("Gap200"); // 列のない古い版は既定値
             if (existing is null)
             {
                 settingByCustomer[c.Id] = s;
@@ -138,6 +139,7 @@ public sealed class LegacyImporter(IAppDbContextFactory dbFactory, IAuditLogger 
                 Name = names.Make("material|" + spec, name, report), Spec = spec,
                 GeneralTitle = r.StrOrNull("GeneralTitle")?.Trim(), UnitName = r.Str("UnitName"),
                 UnitPrice = r.Decimal("UnitPrice"), NumParameter = r.Double("NumParameter"), Remark = r.StrOrNull("Remark"),
+                BeamWidth = r["BeamWidth"] is null ? null : (BeamWidthClass)r.Int("BeamWidth"),
             };
             materials[m.Id] = m;
             db.Materials.Add(m);
@@ -157,12 +159,24 @@ public sealed class LegacyImporter(IAppDbContextFactory dbFactory, IAuditLogger 
                 CustomerId = r["JwCustomerDataId"] is not null && customerMap.TryGetValue(r.Long("JwCustomerDataId"), out var c) ? c.Id : null,
                 FloorQuantity = Math.Max(1, r.Int("FloorQuantity")), Status = (ProjectStatus)r.Int("ProjectStatus"),
                 Scale = r.StrOrNull("Biaochi"), ExportCount = r.Int("ExportCount"),
+                NoDodaiBeamCode = r.Long("NoDodaiBeamCode") != 0,
             };
             projectMap[r.Long("Id")] = p;
             db.Projects.Add(p);
             created.Add((p, Utc(r.Time("CreationTime"))));
         }
         report.Add("工事", projectMap.Count);
+
+        // 土台梁符号（列・表のない古い版では無し。その工事は、次に図面を取り込む前に登録が必要）
+        var dodaiByProject = new Dictionary<Guid, List<string>>();
+        foreach (var r in (await src.ReadAsync("JwDodaiBeamCodeDatas")).OrderBy(r => r.Long("SortNo")))
+        {
+            if (!projectMap.TryGetValue(r.Long("JwProjectMainDataId"), out var p)) continue;
+            var codes = dodaiByProject.TryGetValue(p.Id, out var list) ? list : dodaiByProject[p.Id] = [];
+            db.DodaiBeamCodes.Add(new DodaiBeamCode { ProjectId = p.Id, BeamCode = r.Str("BeamCode"), SortNo = codes.Count });
+            codes.Add(r.Str("BeamCode"));
+        }
+        report.Add("土台梁符号", dodaiByProject.Values.Sum(l => l.Count));
 
         var floorMap = new Dictionary<string, Floor>(StringComparer.OrdinalIgnoreCase);
         var floorNames = new UniqueNames();
@@ -189,7 +203,7 @@ public sealed class LegacyImporter(IAppDbContextFactory dbFactory, IAuditLogger 
                 BraceComponent = r.Int("LianjieCompentType"), MinimalStrategy = r.Long("MinimalStrategy") != 0,
             };
             // 旧版は解析設定を保存していなかった。出力に使う設定は、工事の顧客の解析設定から作る（旧版は「最後に解析した設定」を使っていた）。
-            f.ParseOptionsJson = JsonSerializer.Serialize(OptionsOf(settings, f));
+            f.ParseOptionsJson = JsonSerializer.Serialize(OptionsOf(settings, f) with { DodaiBeamCodes = dodaiByProject.GetValueOrDefault(p.Id) ?? [] });
             if (settings is null) report.Warnings.Add($"工事「{p.Name}」の顧客に解析設定がありません（階「{f.Name}」は既定の設定で出力されます）。");
             floorMap[r.Str("Id")] = f;
             db.Floors.Add(f);
@@ -388,7 +402,7 @@ public sealed class LegacyImporter(IAppDbContextFactory dbFactory, IAuditLogger 
             BeamColor = s.BeamColor, BeamTextColor = s.BeamTextColor,
             PillarColor = s.PillarColor, PillarPenStyle = s.PillarPenStyle, PillarRecognition = (PillarDrawingMethod)s.PillarRecognition,
             SplitColor = s.SplitColor, SplitPenStyle = s.SplitPenStyle, SplitRecognition = (PillarDrawingMethod)s.SplitRecognition,
-            NearSplitMax = s.NearSplitMax, DownPillarColor = s.DownPillarColor, BraceColor = s.BraceColor,
+            NearSplitMax = s.NearSplitMax, DownPillarColor = s.DownPillarColor, BraceColor = s.BraceColor, Gap200 = s.Gap200,
             BraceOrigin = (LianjieParsingMethod)s.BraceOrigin, BraceComponent = (LianjieCompentType)f.BraceComponent,
             KPillarType = (KPillarType)f.KPillarType, MinimalStrategy = f.MinimalStrategy,
             ExcludeDegenerateRectangles = false, // 旧版の解析結果そのもの

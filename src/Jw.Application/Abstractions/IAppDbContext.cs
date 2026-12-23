@@ -23,6 +23,8 @@ public interface IAppDbContext : IAsyncDisposable, IDisposable
     DbSet<Jw.Domain.Files.StoredFile> StoredFiles { get; }
     DbSet<SystemSetting> SystemSettings { get; }
     DbSet<DrawingStyle> DrawingStyles { get; }
+    DbSet<DodaiBeamCode> DodaiBeamCodes { get; }
+    DbSet<ProjectView3D> ProjectViews3D { get; }
 
     // 図面解析の明細（旧版のデータ構造をそのまま保存。JwProjectSubDataId = Floor.Id）
     DbSet<JwCore.JwBeamData> FloorBeams { get; }

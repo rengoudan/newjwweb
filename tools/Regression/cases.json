@@ -1,0 +1,189 @@
+[
+  {
+    "name": "2FA-auto",
+    "drawing": "2FA(元図).jww",
+    "sha256": "55375d626690e9107a290aba358e17d51c075ca4ea78365848912d7b369c8885",
+    "note": "自動解析"
+  },
+  {
+    "name": "3FA-auto",
+    "drawing": "3FA(元図).jww",
+    "sha256": "4c42ee05188306fa79d2301e916dbc888729dc215de37106e9f550f27a5a5e10",
+    "note": "自動解析"
+  },
+  {
+    "name": "2F-H200-auto",
+    "drawing": "2F(H200).jww",
+    "sha256": "62bb85125b54c5c844900d82852ef358f4316d234e7cb56b75349acbbcb3a4f1",
+    "note": "200×200 梁、自動解析"
+  },
+  {
+    "name": "1F-auto",
+    "drawing": "1伏図.jww",
+    "sha256": "b5b018612b5fcfee74a36b9031b84781b6977deb2cadd976a722130b87f99cfa",
+    "note": "自動解析"
+  },
+  {
+    "name": "2F-auto",
+    "drawing": "2伏図.jww",
+    "sha256": "82eeaa81c9b1bc1cdf860e0466ba52d7bfbefdc2a0b8def8797d1577b813606e",
+    "note": "自動解析"
+  },
+  {
+    "name": "2FC-auto",
+    "drawing": "2FC.jww",
+    "sha256": "c03ee52d1aec1c67f2122d6d7996d94167beebcdff8c240ef2556e0a3553d5c0",
+    "note": "自動解析"
+  },
+  {
+    "name": "4F-auto",
+    "drawing": "4階梁伏図.jww",
+    "sha256": "51048f0d252e4ad079ef773b4eba452e92ebc0ef841988d01e6effb254bab8eb",
+    "note": "自動解析"
+  },
+  {
+    "name": "RF-auto",
+    "drawing": "R階梁伏図.jww",
+    "sha256": "b018d6bc0cd7bce526cec211fbad1874c0fb4b02db100a18eb06803a2e5b3a21",
+    "note": "自動解析"
+  },
+  {
+    "name": "W1-auto",
+    "drawing": "W1.jww",
+    "sha256": "a8346d57ac337069ceae49910d7e2d62007416cee8f4c0ef634284f3a041566e",
+    "note": "自動解析"
+  },
+  {
+    "name": "W2-auto",
+    "drawing": "W2.jww",
+    "sha256": "d0cfa67deb93c45dac8cb7a9e3a6f0d5e03744b5d3d83d2e5cc204a5f17aefab",
+    "note": "自動解析"
+  },
+  {
+    "name": "1F-set",
+    "drawing": "1伏図.jww",
+    "sha256": "b5b018612b5fcfee74a36b9031b84781b6977deb2cadd976a722130b87f99cfa",
+    "note": "解析設定を指定",
+    "settings": {
+      "beam": 5,
+      "split": 10,
+      "pillar": 3,
+      "pillarPenStyle": 6,
+      "splitPenStyle": 1,
+      "near": 5,
+      "beamText": 5,
+      "downPillar": 3,
+      "brace": 2,
+      "braceMethod": 0,
+      "pillarMethod": 1,
+      "splitMethod": 1,
+      "braceComponent": 0
+    }
+  },
+  {
+    "name": "2F-set",
+    "drawing": "2伏図.jww",
+    "sha256": "82eeaa81c9b1bc1cdf860e0466ba52d7bfbefdc2a0b8def8797d1577b813606e",
+    "note": "解析設定を指定",
+    "settings": {
+      "beam": 5,
+      "split": 10,
+      "pillar": 3,
+      "pillarPenStyle": 6,
+      "splitPenStyle": 1,
+      "near": 5,
+      "beamText": 5,
+      "downPillar": 3,
+      "brace": 2,
+      "braceMethod": 0,
+      "pillarMethod": 1,
+      "splitMethod": 1,
+      "braceComponent": 0
+    }
+  },
+  {
+    "name": "2FC-set",
+    "drawing": "2FC.jww",
+    "sha256": "c03ee52d1aec1c67f2122d6d7996d94167beebcdff8c240ef2556e0a3553d5c0",
+    "note": "解析設定を指定",
+    "settings": {
+      "beam": 3,
+      "split": 2,
+      "pillar": 6,
+      "pillarPenStyle": -1,
+      "splitPenStyle": -1,
+      "near": 5,
+      "beamText": 3,
+      "downPillar": 4,
+      "brace": 8,
+      "braceMethod": 1,
+      "pillarMethod": 0,
+      "splitMethod": 0,
+      "braceComponent": 0
+    }
+  },
+  {
+    "name": "1F-wrongcolor",
+    "drawing": "1伏図.jww",
+    "sha256": "b5b018612b5fcfee74a36b9031b84781b6977deb2cadd976a722130b87f99cfa",
+    "note": "梁の色が合わない設定（幅の合わない矩形の除外）",
+    "settings": {
+      "beam": 3,
+      "split": 10,
+      "pillar": 10,
+      "pillarPenStyle": 9,
+      "splitPenStyle": 1,
+      "near": 0,
+      "beamText": 3,
+      "downPillar": 3,
+      "brace": 0,
+      "braceMethod": 0,
+      "pillarMethod": 0,
+      "splitMethod": 0,
+      "braceComponent": 0
+    }
+  },
+  {
+    "name": "2FA-minimal",
+    "drawing": "2FA(元図).jww",
+    "sha256": "55375d626690e9107a290aba358e17d51c075ca4ea78365848912d7b369c8885",
+    "note": "最少穴あけ",
+    "options": {
+      "minimalStrategy": true
+    }
+  },
+  {
+    "name": "2FA-csvopt",
+    "drawing": "2FA(元図).jww",
+    "sha256": "55375d626690e9107a290aba358e17d51c075ca4ea78365848912d7b369c8885",
+    "note": "CSV：小数なし・Y 調整 1.5・孔径 18",
+    "options": {
+      "csvAllowDecimal": false,
+      "csvYAdjust": 1.5,
+      "holeDiameter": 18
+    }
+  },
+  {
+    "name": "2FA-dodai",
+    "drawing": "2FA(元図).jww",
+    "sha256": "55375d626690e9107a290aba358e17d51c075ca4ea78365848912d7b369c8885",
+    "note": "土台梁符号の顺延",
+    "options": {
+      "dodaiBeamCodes": [
+        "G6C",
+        "G4",
+        "JJ7+310",
+        "BJ5+445B"
+      ]
+    }
+  },
+  {
+    "name": "2F-H200-csvopt",
+    "drawing": "2F(H200).jww",
+    "sha256": "62bb85125b54c5c844900d82852ef358f4316d234e7cb56b75349acbbcb3a4f1",
+    "note": "200×200 梁、Y 調整 1.5",
+    "options": {
+      "csvYAdjust": 1.5
+    }
+  }
+]

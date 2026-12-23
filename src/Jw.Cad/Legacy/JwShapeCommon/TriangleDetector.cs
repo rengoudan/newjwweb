@@ -1,19 +1,14 @@
 using NetTopologySuite.Geometries;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 
 namespace JwShapeCommon
 {
     public class TriangleDetector
     {
-        private readonly GeometryFactory _gf;
         private readonly int _roundDigits;
 
         public TriangleDetector(int roundDigits = 6, GeometryFactory gf = null)
         {
             _roundDigits = roundDigits;
-            _gf = gf ?? new GeometryFactory();
         }
 
         /// <summary>

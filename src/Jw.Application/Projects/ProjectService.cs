@@ -14,7 +14,7 @@ public sealed record ProjectListItem(
     int BeamCount, int KPillarCount, int SinglePillarCount, int BCount, int BGCount,
     bool HasBudget, DateTime CreatedAt, DateTime? ModifiedAt, string? ModifiedByName, string? CreatedByName);
 
-public sealed class ProjectInput
+public sealed class ProjectInput : IValidatableObject
 {
     public Guid? Id { get; set; }
 
@@ -26,16 +26,25 @@ public sealed class ProjectInput
     [StringLength(400)]
     public string? SiteAddress { get; set; }
 
-    [Required(ErrorMessage = "顧客を選択してください。")]
     public Guid? CustomerId { get; set; }
 
     [Range(1, 200, ErrorMessage = "階数は 1～200 の範囲で入力してください。")]
     public int FloorQuantity { get; set; } = 1;
 
+    /// <summary>一覧に無い顧客の名前。CustomerId が空のとき、この名前の顧客を探し、無ければ追加してから工事を保存する。</summary>
+    [StringLength(200)]
+    public string? NewCustomerName { get; set; }
+
     public Guid ConcurrencyStamp { get; set; }
 
     /// <summary>只读：已导入层数，编辑时用于提示层数下限。</summary>
     public int ParsedQuantity { get; set; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (CustomerId is null && string.IsNullOrWhiteSpace(NewCustomerName))
+            yield return new ValidationResult("顧客を選択するか、新しい顧客名を入力してください。", [nameof(NewCustomerName)]);
+    }
 }
 
 public sealed record LookupItem(Guid Id, string Name);
@@ -103,7 +112,20 @@ public sealed class ProjectService(IAppDbContextFactory dbFactory, ICurrentUser 
         currentUser.Require(Permissions.Projects.Edit);
         await using var db = await dbFactory.CreateAsync(ct);
 
-        if (input.CustomerId is { } cid && !await db.Customers.AnyAsync(c => c.Id == cid, ct))
+        var customerId = input.CustomerId;
+        if (customerId is null && !string.IsNullOrWhiteSpace(input.NewCustomerName))
+        {
+            var name = input.NewCustomerName.Trim();
+            customerId = await db.Customers.Where(c => c.CompanyName == name).Select(c => (Guid?)c.Id).FirstOrDefaultAsync(ct);
+            if (customerId is null)
+            {
+                currentUser.Require(Permissions.Customers.Edit);
+                var customer = new Jw.Domain.Customers.Customer { CompanyName = name };
+                db.Customers.Add(customer); // 工事と一緒に保存する（工事の保存に失敗したら顧客も追加しない）
+                customerId = customer.Id;
+            }
+        }
+        else if (input.CustomerId is { } cid && !await db.Customers.AnyAsync(c => c.Id == cid, ct))
             throw new AppException("選択した顧客は削除されています。選び直してください。");
 
         Project entity;
@@ -118,12 +140,13 @@ public sealed class ProjectService(IAppDbContextFactory dbFactory, ICurrentUser 
             db.Db.Entry(entity).Property(p => p.ConcurrencyStamp).OriginalValue = input.ConcurrencyStamp;
         }
 
-        if (input.FloorQuantity < entity.MinFloorQuantity)
+        // 階数 + 1 枚まで取り込めるので、取り込み済みが階数より多いことがある。階数を変えないときは他の項目の保存を妨げない
+        if (input.FloorQuantity != entity.FloorQuantity && input.FloorQuantity < entity.MinFloorQuantity)
             throw new AppException($"階数は {entity.MinFloorQuantity} 以上にしてください（取り込み済み {entity.ParsedQuantity} 階）。");
 
         entity.Name = input.Name.Trim();
         entity.SiteAddress = string.IsNullOrWhiteSpace(input.SiteAddress) ? null : input.SiteAddress.Trim();
-        entity.CustomerId = input.CustomerId;
+        entity.CustomerId = customerId;
         entity.FloorQuantity = input.FloorQuantity;
 
         try { await db.SaveChangesAsync(ct); }

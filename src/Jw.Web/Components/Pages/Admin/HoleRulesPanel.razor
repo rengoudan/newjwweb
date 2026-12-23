@@ -1,0 +1,77 @@
+@using Jw.Application.Settings
+@inject ParseRuleService Service
+@inject UiRunner Ui
+@inject IDialogService Dialogs
+
+@* 穴の由来ごとに、上・中・下のどこへ穴をあけるか（旧版「穴の設定」） *@
+<MudPaper Class="jw-card pa-5" Elevation="0">
+    <MudText Typo="Typo.h6" Class="mb-1">@L["穴の由来ごとの上・中・下"]</MudText>
+    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+        @L["保存後に取り込んだ図面から反映されます。取り込み済みの階は、図面を取り込み直すまで変わりません。色の付いた行は既定値から変更されています。"]
+    </MudText>
+    @if (_model is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <MudGrid Spacing="4">
+            @foreach (var (title, rows) in new[] { (L["通常の穴あけ方式"], _model.Normal), (L["最少の穴あけ方式"], _model.Minimal) })
+            {
+                <MudItem xs="12" lg="6">
+                    <MudText Typo="Typo.subtitle2" Class="mb-1">@title</MudText>
+                    <MudSimpleTable Dense="true" Hover="true" Elevation="0" Class="jw-table jw-rule-table">
+                        <thead><tr><th>@L["穴の由来"]</th><th>@L["上"]</th><th>@L["中"]</th><th>@L["下"]</th><th>@L["既定値"]</th></tr></thead>
+                        <tbody>
+                            @foreach (var r in rows)
+                            {
+                                <tr class="@(r.IsChanged ? "jw-rule-changed" : null)">
+                                    <td>@r.Name</td>
+                                    <td><MudCheckBox T="bool" @bind-Value="r.Top" Dense="true" Size="Size.Small" Color="Color.Primary" aria-label="@($"{title} {r.Name} 上")" /></td>
+                                    <td><MudCheckBox T="bool" @bind-Value="r.Center" Dense="true" Size="Size.Small" Color="Color.Primary" aria-label="@($"{title} {r.Name} 中")" /></td>
+                                    <td><MudCheckBox T="bool" @bind-Value="r.Bottom" Dense="true" Size="Size.Small" Color="Color.Primary" aria-label="@($"{title} {r.Name} 下")" /></td>
+                                    <td class="jw-sub">@r.DefaultText</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudItem>
+            }
+        </MudGrid>
+
+        <MudNumericField T="double" @bind-Value="_model.GExtraPillarMinGap" Min="0" Max="HoleRulesInput.MaxGap" Step="1" Class="mt-5" Style="max-width:520px"
+                         Label="@L["G 端の上下追加穴と柱（K柱・下階柱）の上下穴の最小間隔（mm）"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                         HelperText="@L["既定 45、0 = 削除しない。中心距がこの値未満なら柱の穴を残して G 端の追加穴を削除し、その梁を「要確認」にします。"]" />
+
+        <div class="d-flex mt-4" style="gap:8px">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="_saving" OnClick="SaveAsync">@L["保存"]</MudButton>
+            <MudButton Variant="Variant.Outlined" Disabled="_saving" OnClick="LoadAsync">@L["元に戻す"]</MudButton>
+            <MudButton Variant="Variant.Text" Disabled="_saving" OnClick="ResetAsync">@L["すべて既定に戻す"]</MudButton>
+        </div>
+    }
+</MudPaper>
+
+@code {
+    private HoleRulesInput? _model;
+    private bool _saving;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private Task LoadAsync() => Ui.RunAsync(async () => _model = await Service.GetHoleRulesAsync());
+
+    private async Task ResetAsync()
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["既定に戻す"], L["通常・最少の両方の表を既定値に戻しますか？（保存するまで反映されません）"],
+            yesText: L["戻す"], cancelText: L["キャンセル"]);
+        if (ok != true || _model is null) return;
+        foreach (var r in _model.Normal.Concat(_model.Minimal)) r.Reset();
+        _model.GExtraPillarMinGap = JwShapeCommon.ParseRules.Default.GExtraPillarMinGap;
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        await Ui.RunAsync(() => Service.SaveHoleRulesAsync(_model!), L["保存しました。次に取り込む図面から反映されます。"]);
+        _saving = false;
+    }
+}

@@ -23,10 +23,11 @@ public static class AutoParser
 {
     public static AutoParseOutcome Run(string path, string floorName, ParseOptions options,
                                        IReadOnlyList<StyleCandidate>? styles = null, Guid? customerId = null,
-                                       Action<ParseStepInfo>? onStep = null, Action<AutoParseEvent>? onEvent = null, ILogger? logger = null)
+                                       Action<ParseStepInfo>? onStep = null, Action<AutoParseEvent>? onEvent = null, ILogger? logger = null,
+                                       bool hasCustomerSettings = true)
     {
         // 自動解析では K 柱の型を図面から判定する（旧版 KtypeAuto = true 相当）。手動の K 柱種別は使わない。
-        options = options with { InferKPillarType = true };
+        options = options with { InferKPillarType = true, IsAutoParse = true };
         var events = onEvent is null ? null : new CallbackProgress<AutoParseEvent>(onEvent);
         var notes = new List<string>();
 
@@ -46,7 +47,8 @@ public static class AutoParser
         }
 
         // 画法の記憶：この図面に似た画法があれば、その設定を基準にする（顧客の解析設定より優先）
-        var customer = TrialSettings.From(options);
+        // 顧客の解析設定が未登録なら基準は無し（推定だけから始める）
+        TrialSettings? customer = hasCustomerSettings ? TrialSettings.From(options) : null;
         StyleMatch? style = fingerprint is null || styles is null ? null : DrawingStyleMatching.FindBest(styles, fingerprint, customerId);
         if (style is { } sm)
         {
@@ -58,7 +60,7 @@ public static class AutoParser
         string basisLabel = style != null ? "画法の記憶" : "顧客設定";
 
         // 開始設定：基準の設定を図面に合わせ、図面に根拠のない色は推定に差し替える
-        var start = ParseTrials.StartFrom(basis, inference, basis, notes, basisLabel);
+        var start = ParseTrials.StartFrom(basis, inference, new TrialSettings(-1, -1, default, -1, default, -1, -1), notes, basisLabel);
         foreach (var note in notes)
         {
             logger?.LogInformation("自動解析：開始設定 {Note} {File}", note, Path.GetFileName(path));
@@ -101,7 +103,7 @@ public static class AutoParser
         string text = "自動解析で採用：" + string.Join("　", new[]
         {
             Part(ColorRoles.Beam, "梁"), Part(ColorRoles.Pillar, "柱"), Part(ColorRoles.Cutting, "継手"),
-            Part(ColorRoles.DownPillar, "下階柱"), Part(ColorRoles.Lianjie, "ブレース"),
+            Part(ColorRoles.DownPillar, "下階柱"), Part(ColorRoles.Lianjie, "ブレース"), Part(ColorRoles.AddedHole, "追加の穴"),
         });
         return note is null ? text : text + "（" + note + "）";
     }

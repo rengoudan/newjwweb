@@ -1,4 +1,5 @@
 @using Jw.Application.Materials
+@using Jw.Domain.Common
 @inject MaterialService Service
 @inject UiRunner Ui
 
@@ -35,6 +36,16 @@
                         <MudTextField @bind-Value="_model.UnitName" For="() => _model.UnitName" Label="@L["単位"]" Required="true"
                                       Variant="Variant.Outlined" Margin="Margin.Dense" />
                     </MudItem>
+                    @if (_isBeam)
+                    {
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="BeamWidthClass" @bind-Value="_model.BeamWidth" Label="@L["梁の幅"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                       AnchorOrigin="Origin.BottomCenter" HelperText="@L["予算の作成時、解析した梁の幅と同じ型番だけが選択肢に出ます。"]">
+                                <MudSelectItem T="BeamWidthClass" Value="BeamWidthClass.W100">@L["100mm（H-200x100 系）"]</MudSelectItem>
+                                <MudSelectItem T="BeamWidthClass" Value="BeamWidthClass.W200">@L["200mm（H-200x200 系）"]</MudSelectItem>
+                            </MudSelect>
+                        </MudItem>
+                    }
                     <MudItem xs="12">
                         <MudTextField @bind-Value="_model.Remark" For="() => _model.Remark" Label="@L["摘要"]" Variant="Variant.Outlined" Margin="Margin.Dense" />
                     </MudItem>
@@ -55,6 +66,7 @@
 
     private MaterialInput? _model;
     private bool _saving;
+    private bool _isBeam => Category?.Kind == MaterialKind.Beam;
 
     protected override async Task OnInitializedAsync()
     {

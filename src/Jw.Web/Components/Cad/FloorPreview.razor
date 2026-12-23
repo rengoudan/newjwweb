@@ -622,8 +622,9 @@
                 { x => x.FloorId, floorId },
                 { x => x.BeamId, r.Id },
             };
-            await Dialogs.ShowAsync<BeamPreviewDialog>(string.Format(L["梁閲覧-{0}"], r.Label), parameters,
-                new DialogOptions { MaxWidth = MaxWidth.Large, FullWidth = true, CloseButton = true });
+            var dialog = await Dialogs.ShowAsync<BeamPreviewDialog>(string.Format(L["梁閲覧-{0}"], r.Label), parameters,
+                new DialogOptions { MaxWidth = MaxWidth.ExtraLarge, FullWidth = true, CloseButton = true });
+            await dialog.Result;
             // 梁の操作で変わった内容（工区の色・梁番号・G 端の穴）を図と一覧に反映する
             await LoadSceneAsync();
             await OnChanged.InvokeAsync();

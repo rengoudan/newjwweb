@@ -59,6 +59,7 @@ else
         <div class="jw-stat"><span>@L["穴"]</span><b>@_wb.Beams.Sum(b => b.HoleCount)</b></div>
         <div class="jw-stat"><span>B / BG</span><b>@_wb.LinkParts.Count(l => l.Type == GouJianType.B) / @_wb.LinkParts.Count(l => l.Type == GouJianType.BG)</b></div>
         <div class="jw-stat"><span>@L["ブレース"]</span><b>@_wb.Lianjies.Count</b></div>
+        <div class="jw-stat"><span>@L["梁全長(m)"]</span><b>@((_wb.Beams.Sum(b => b.Length) / 1000).ToString("#,0.00"))</b></div>
     </div>
 
     <MudPaper Class="jw-card" Elevation="0">
@@ -70,15 +71,16 @@ else
                 <div class="jw-toolbar">
                     <MudTextField @bind-Value="_beamFilter" Placeholder="@L["梁番号で絞り込み"]" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
                                   Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Class="jw-search" />
-                    <MudSwitch T="bool" @bind-Value="_onlyCheck" Color="Color.Warning" Label="@L["要確認（穴なし）のみ"]" Class="ml-3" />
+                    <MudSwitch T="bool" @bind-Value="_onlyCheck" Color="Color.Warning" Label="@L["要確認のみ"]" Class="ml-3" />
                 </div>
                 <MudTable Items="Beams" Dense="true" Hover="true" Elevation="0" Class="jw-table" RowsPerPage="100" HorizontalScrollbar="true"
-                          RowClassFunc="@((b, _) => b.HoleCount == 0 ? "jw-row-warn" : null)">
+                          RowClassFunc="@((b, _) => b.CheckReason.Length > 0 ? "jw-row-warn" : null)">
                     <HeaderContent>
                         <MudTh>@L["梁番号"]</MudTh>
                         <MudTh>@L["元番号"]</MudTh>
                         <MudTh>@L["工区"]</MudTh>
                         <MudTh>@L["方向"]</MudTh>
+                        <MudTh>@L["幅"]</MudTh>
                         <MudTh Style="text-align:right">@L["長さ（mm）"]</MudTh>
                         <MudTh>@L["端部"]</MudTh>
                         <MudTh Style="text-align:right">@L["穴"]</MudTh>
@@ -90,14 +92,15 @@ else
                         <MudTd class="jw-sub">@context.InitialBeamCode</MudTd>
                         <MudTd>@context.GongQu</MudTd>
                         <MudTd>@DirectionName(context.Direction)</MudTd>
+                        <MudTd>@JwShapeCommon.JwConstants.GenericBeamName(context.Width)</MudTd>
                         <MudTd Style="text-align:right">@context.Length.ToString("#,0.#")</MudTd>
                         <MudTd>@context.StartType / @context.EndType</MudTd>
                         <MudTd Style="text-align:right">
-                            @if (context.HoleCount == 0)
+                            @if (context.CheckReason.Length > 0)
                             {
-                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Text">@L["穴なし"]</MudChip>
+                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Text">@L[context.CheckReason]</MudChip>
                             }
-                            else
+                            @if (context.HoleCount > 0)
                             {
                                 @context.HoleCount
                             }
@@ -189,7 +192,7 @@ else
     private Dictionary<string, string> _beamCodes = [];
 
     private IEnumerable<BeamRow> Beams => _wb!.Beams
-        .Where(b => !_onlyCheck || b.HoleCount == 0)
+        .Where(b => !_onlyCheck || b.CheckReason.Length > 0)
         .Where(b => string.IsNullOrWhiteSpace(_beamFilter) || b.BeamCode.Contains(_beamFilter, StringComparison.OrdinalIgnoreCase));
 
     protected override Task OnParametersSetAsync() => LoadAsync();

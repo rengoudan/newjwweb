@@ -59,6 +59,10 @@ public static class FieldNames
         ["BraceComponent"] = "ブレース部材",
         ["PickPrecision"] = "拾い精度",
         ["Gap"] = "隙間",
+        ["Gap200"] = "勝方 200mm 梁の隙間",
+        ["BeamWidth"] = "梁の幅",
+        ["NoDodaiBeamCode"] = "土台梁符号なし（確認済み）",
+        ["DodaiBeamCodes"] = "土台梁符号",
     };
 
     public static string Of(string property) => Map.GetValueOrDefault(property, property);

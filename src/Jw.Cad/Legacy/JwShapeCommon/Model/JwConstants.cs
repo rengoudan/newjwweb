@@ -67,5 +67,25 @@ namespace JwShapeCommon
 
         /// <summary>梁识别范围的基准值（加上导入时指定的补正后使用）</summary>
         public const double MaxBeamScope = 100;
+
+        // ---- CSV の横・縦の孔数とピッチ（旧版も変更する画面はない） ----
+        public const int CsvHxNum = 1;
+        public const double CsvHxJianju = 0.0;
+        public const int CsvZxNum = 1;
+        public const double CsvZxJianju = 0.0;
+
+        /// <summary>梁の幅の区分を判定する許容差（mm）。100±この値 / 200±この値 に入らない矩形は「幅が不明」とする。</summary>
+        public const double BeamWidthTolerance = 15;
+
+        /// <summary>測った幅（mm）を 100 / 200 の区分に分ける（近い方）。</summary>
+        public static JwCore.BeamWidthType ClassifyBeamWidth(double widthMm) =>
+            widthMm >= 150 ? JwCore.BeamWidthType.W200 : JwCore.BeamWidthType.W100;
+
+        /// <summary>測った幅が区分の公称値から許容差以内か。</summary>
+        public static bool IsKnownBeamWidth(double widthMm) =>
+            Math.Abs(widthMm - (int)ClassifyBeamWidth(widthMm)) <= BeamWidthTolerance;
+
+        /// <summary>解析時に付ける梁の大まかな型（具体的な型番は予算作成時に選び、BeamXHName に書き戻す）。</summary>
+        public static string GenericBeamName(JwCore.BeamWidthType t) => t == JwCore.BeamWidthType.W200 ? "H-200x200" : "H-200x100";
     }
 }

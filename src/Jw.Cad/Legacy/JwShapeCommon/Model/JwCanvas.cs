@@ -1,11 +1,7 @@
 using JwCore;
 using JwShapeCommon.Model;
 using JwwHelper;
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -164,16 +160,25 @@ namespace JwShapeCommon
         /// 导出加工csv
         /// </summary>
         /// <returns></returns>
-        public string ToProcessCsv()
+        public string ToProcessCsv() => ToProcessCsv(1, true, out _);
+
+        /// <summary>
+        /// 2026年12月10日 一括出力用：序号从 startNo 开始，withHeader = false 时不写文件头（多楼层合并到同一文件时，
+        /// 第 2 个楼层以后用）。nextNo 返回下一个序号（跨楼层・跨文件延续用）。
+        /// </summary>
+        public string ToProcessCsv(int startNo, bool withHeader, out int nextNo)
         {
             StringBuilder sb = new StringBuilder();
-            sb.Append("CBF V2.0\r\n");
+            if (withHeader) sb.Append("CBF V2.0\r\n");
             //sb.Append(string.Format("{0},{1}-,{2}-,{3},,, {4}, 0.0, {5}, {6}, 0, 0.0, 0.0\r\n", "", "", "", "", "H-200x100x5.5x8", "", ""));
-            int i = 1;
+            // 2026年12月10日 序号必须连续：CSV 对象外（HasCsv = false）的梁不输出内容，原来序号仍然 +1，
+            // 导致 0001, 0003… 断号。改为只有实际输出了的梁才占用序号。
+            int i = startNo;
             foreach (var item in Beams)
             {
-                
-                sb.Append(item.ToProcessCsv(JwProjectSubData.FloorName,JwProjectSubData.DefaultBeamXHName,i));
+                var block = item.ToProcessCsv(JwProjectSubData.FloorName, JwProjectSubData.DefaultBeamXHName, i);
+                if (string.IsNullOrEmpty(block)) continue;
+                sb.Append(block);
                 i++;
             }
             //foreach (var item in ExcelSubDatas)
@@ -189,6 +194,7 @@ namespace JwShapeCommon
             //sb.Append(CenterBeam.DrawToCsv(1));
             //sb.Append(BottomBeam.DrawToCsv(0));
             //sb.Append("END\r\n");
+            nextNo = i;
             return sb.ToString();
         }
 

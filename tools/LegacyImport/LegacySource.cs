@@ -96,6 +96,8 @@ public sealed class LegacySource : IAsyncDisposable
                     continue;
                 }
                 var v = r.GetValue(i);
+                // 後から追加された POINT 列には、旧版の移行で空文字が入っている行がある（値なし）
+                if (_sqlite && v is "" && typeName.Contains("POINT", StringComparison.OrdinalIgnoreCase)) { values[name] = null; continue; }
                 // SQLite の POINT 列は SpatiaLite の BLOB
                 values[name] = v is byte[] blob && LegacyGeometry.IsSpatiaLite(blob) ? LegacyGeometry.Decode(blob) : v;
             }

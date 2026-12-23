@@ -1637,3 +1637,75 @@ a.jw-kpi:hover {
 .jw-cp-red { color: #e61e1e; }
 .jw-cp-grey { color: #c8c8c8; }
 @media (max-width: 1100px) { .jw-cp-body { flex-direction: column; } .jw-cp-left { max-width: none; flex: none; } }
+
+/* 穴・連結の設定：既定値から変えた行 */
+.jw-rule-table td { vertical-align: middle; }
+.jw-rule-changed { background: #fff7d6; }
+
+/* 土台梁符号：保存される内容 */
+.jw-dodai-preview {
+    height: 256px;
+    overflow: auto;
+    margin: 6px 0;
+    padding: 8px 12px;
+    border: 1px solid var(--jw-line);
+    border-radius: 6px;
+}
+.jw-text-error { color: var(--jw-error); }
+
+/* 一括出力：階の一覧 */
+.jw-export-floors { max-height: 260px; overflow: auto; }
+
+/* 梁プレビュー：左端の見出し（面・寸法の種類）と、穴の列の説明 */
+.jw-beampv-caption { font-family: "Meiryo UI", "Yu Gothic UI", sans-serif; }
+.jw-beampv-tip { fill: transparent; }
+.jw-beampv-tip:hover { fill: rgba(255, 255, 0, .14); }
+.jw-3d-tip { white-space: pre-line; }
+
+/* 梁統計：選んでいる梁番号 */
+.jw-row-selected { background: var(--jw-primary-soft); }
+
+.jw-nowrap th, .jw-nowrap td { white-space: nowrap; padding-left: 8px !important; padding-right: 8px !important; }
+
+/* 梁画面：図（左上）・3D（左下）・CSV（右）。旧版の梁画面と同じ並び。狭い画面では縦に並べる */
+.jw-beampv-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 24%); grid-template-rows: auto auto; }
+.jw-beampv-layout .jw-beampv { grid-column: 1; min-width: 0; }
+.jw-beampv-layout .jw-beampv-svg { height: 38vh; }
+.jw-beampv-3d { grid-column: 1; min-width: 0; margin: 0 12px 12px; border: 1px solid var(--mud-palette-lines-default); border-radius: 4px; }
+.jw-beampv-3d .jw-3d { height: 42vh; min-height: 300px; }
+.jw-beampv-csv { grid-column: 2; grid-row: 1 / span 2; position: relative; border-left: 1px solid var(--mud-palette-lines-default); min-height: 200px; }
+.jw-beampv-csv-title { padding: 8px 16px; font-weight: 600; font-size: .85rem; }
+.jw-beampv-csv .jw-3d-csv { position: absolute; inset: 36px 0 0 0; height: auto; }
+@media (max-width: 960px) {
+    .jw-beampv-layout { grid-template-columns: minmax(0, 1fr); }
+    .jw-beampv-csv { grid-column: 1; grid-row: auto; border-left: none; }
+    .jw-beampv-csv .jw-3d-csv { position: static; max-height: 40vh; }
+}
+
+/* 狭い画面：説明と切り替えを 3D に重ねず、上に並べる */
+@media (max-width: 700px) {
+    .jw-3d, .jw-beampv-3d .jw-3d { display: flex; flex-direction: column; height: auto; min-height: 0; }
+    .jw-3d > .jw-3d-host { position: relative; inset: auto; order: 3; height: 46vh; min-height: 260px; }
+    .jw-3d > .jw-3d-info, .jw-3d > .jw-3d-tools { position: static; border-width: 0 0 1px; border-radius: 0; }
+    .jw-3d > .jw-3d-tools { flex-wrap: wrap; }
+}
+
+/* 建物全体の 3D */
+.jw-b3d { display: flex; gap: 12px; height: calc(100vh - 170px); min-height: 480px; }
+.jw-b3d-side { flex: 0 0 290px; overflow-y: auto; padding: 14px; font-size: .85rem; }
+.jw-b3d-side h3 { font-size: .85rem; font-weight: 600; margin: 14px 0 4px; }
+.jw-b3d-side h3:first-child { margin-top: 0; }
+.jw-b3d-main { flex: 1 1 auto; min-width: 0; position: relative; border: 1px solid var(--mud-palette-lines-default); border-radius: 6px; overflow: hidden; background: #fff; }
+.jw-b3d-floor { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 0; border-radius: 4px; cursor: pointer; }
+.jw-b3d-floor:hover { background: var(--mud-palette-action-default-hover); }
+.jw-b3d-floor.jw-b3d-sel { background: var(--mud-palette-primary-hover); }
+.jw-b3d-floor-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jw-b3d-legend { display: grid; grid-template-columns: 14px 1fr; gap: 3px 8px; align-items: start; margin-top: 14px; font-size: .78rem; color: var(--mud-palette-text-secondary); }
+.jw-b3d-legend i { width: 12px; height: 12px; margin-top: 3px; border-radius: 2px; }
+.jw-b3d-floorlabel { font-size: 14px; font-weight: 700; color: #212121; background: rgba(255,255,255,.78); padding: 0 6px; border-radius: 3px; }
+.jw-3d-tip, .jw-3d-summary { white-space: pre-line; }
+@media (max-width: 960px) {
+    .jw-b3d { flex-direction: column; height: auto; }
+    .jw-b3d-side { flex: none; max-height: none; }
+    .jw-b3d-main { height: 70vh; flex: none; order: -1; }
+}

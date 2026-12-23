@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    .jww 文件的读写（纯 C#）。从旧仓库 JwwHelperNet 原样拷贝，与旧版使用同一份代码，输出的文件逐字节一致。
+    程序集名、命名空间和成员名（m_xxx）沿用原来的 JwwHelper。文字固定按 Shift-JIS 处理，与系统代码页无关；没有静态可变状态，可以并行调用。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);IDE1006;CS1591</NoWarn>
+  </PropertyGroup>
+</Project>

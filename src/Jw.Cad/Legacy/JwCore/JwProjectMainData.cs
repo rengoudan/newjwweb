@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwCore
 {
@@ -51,6 +46,11 @@ namespace JwCore
         /// 工事地址
         /// </summary>
         public string SiteAddress { get; set; }
+
+        /// <summary>
+        /// 2026年12月10日 土台梁符号なし（確認済み）。true のとき土台梁符号が 0 件でも図面を取り込める。
+        /// </summary>
+        public bool NoDodaiBeamCode { get; set; }
 
         public long? JwCustomerDataId { get; set; }
         public virtual JwCustomerData? JwCustomerData { get; set; } = null!;

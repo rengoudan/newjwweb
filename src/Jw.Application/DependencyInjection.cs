@@ -20,11 +20,15 @@ public static class DependencyInjection
         services.AddScoped<CustomerParseSettingService>();
         services.AddScoped<ColorPreviewService>();
         services.AddScoped<Projects.ProjectService>();
+        services.AddScoped<Projects.DodaiBeamCodeService>();
+        services.AddScoped<Floors.Building3DService>();
+        services.AddScoped<Settings.ParseRuleService>();
         services.AddScoped<Materials.MaterialService>();
         services.AddScoped<Budgets.BudgetService>();
         services.AddScoped<Floors.FloorImportService>();
         services.AddScoped<Floors.FloorService>();
         services.AddScoped<Floors.ExportService>();
+        services.AddScoped<Floors.BeamStatsService>();
         services.AddScoped<Floors.BeamHoleService>();
         services.AddScoped<Floors.FloorSceneService>();
         services.AddScoped<Floors.WorkbenchService>();

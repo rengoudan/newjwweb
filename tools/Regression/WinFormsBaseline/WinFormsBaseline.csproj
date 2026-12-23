@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    旧版（WinForms）基准生成。引用的是 run.ps1 从 D:\code\jw 指定提交导出到 artifacts\ 的源码，
+    不直接引用旧仓库，所以不加入 NewJwWeb.sln。由 run.ps1 编译，单独编译时要传 -p:LegacySrc=<目录>。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 数据序列化和用例定义由新旧两端共用同一份代码 -->
+    <Compile Include="..\..\ParseRegression\DataJson.cs" Link="DataJson.cs" />
+    <Compile Include="..\..\ParseRegression\RegressionCase.cs" Link="RegressionCase.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(LegacySrc)\JwShapeCommon\JwShapeCommon.csproj" />
+    <Content Include="$(LegacySrc)\RGBJWMain\template*.jww" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

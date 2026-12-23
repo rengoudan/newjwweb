@@ -1,7 +1,5 @@
-using JwShapeCommon.Compat; // 旧版 using Sunny.UI 带来的 First()/Last() 语义，见 SunnyCollectionsCompat
 using JwCore;
 using JwwHelper;
-using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using System;
 using System.Collections.Generic;

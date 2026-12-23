@@ -22,8 +22,9 @@
         }
         else
         {
-            <MudTabs Elevation="0" TabPanelsClass="pa-0" @bind-ActivePanelIndex="_tab">
-                <MudTabPanel Text="@L["図"]">
+            <MudTabs Elevation="0" TabPanelsClass="pa-0" @bind-ActivePanelIndex="_tab" KeepPanelsAlive="true">
+                <MudTabPanel Text="@L["図・3D・CSV"]">
+                    <div class="jw-beampv-layout">
                     <div class="jw-beampv">
                         @if (CanEditHoles)
                         {
@@ -51,7 +52,11 @@
                                     }
                                     @foreach (var c in _d.Circles)
                                     {
-                                        @if (c.Radius > 0)
+                                        @if (c.Filled)
+                                        {
+                                            <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(c.Radius)" fill="@ColorOf(c.Color)" />
+                                        }
+                                        else if (c.Radius > 0)
                                         {
                                             <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(c.Radius)" fill="none" stroke="@ColorOf(c.Color)"
                                                     class="jw-beampv-line @(c.Color == "magenta" ? "jw-beampv-manual" : "")" />
@@ -59,6 +64,13 @@
                                         else
                                         {
                                             <circle cx="@F(c.X)" cy="@F(c.Y)" r="@F(Dot)" fill="@ColorOf(c.Color)" />
+                                        }
+                                    }
+                                    @if (!_placing)
+                                    {
+                                        @foreach (var t in _d.Tips)
+                                        {
+                                            <rect x="@F(t.MinX)" y="@F(t.MinY)" width="@F(t.MaxX - t.MinX)" height="@F(t.MaxY - t.MinY)" class="jw-beampv-tip"><title>@t.Text</title></rect>
                                         }
                                     }
                                     @if (CanEditHoles && !_placing)
@@ -75,8 +87,14 @@
                                 </g>
                                 @foreach (var t in _d.Texts)
                                 {
-                                    <g><text x="@F(t.X)" y="@F(-t.Y)" font-size="@F(TextSize)" fill="#ffffff" class="jw-beampv-text"
-                                          text-anchor="middle" dominant-baseline="middle">@t.Text</text></g>
+                                    <g>
+                                        @if (t.BackWidth > 0)
+                                        {
+                                            <rect x="@F(t.X - t.BackWidth / 2)" y="@F(-t.Y - t.BackHeight / 2)" width="@F(t.BackWidth)" height="@F(t.BackHeight)" fill="#000000" />
+                                        }
+                                        <text x="@F(t.X)" y="@F(-t.Y)" font-size="@F(t.Size > 0 ? t.Size : TextSize)" fill="@ColorOf(t.Color)" class="@(t.Anchor == "start" ? "jw-beampv-caption" : "jw-beampv-text")"
+                                              text-anchor="@t.Anchor" dominant-baseline="central">@t.Text</text>
+                                    </g>
                                 }
                             </svg>
                             @if (_d.HasManualHole)
@@ -130,9 +148,21 @@
                             </MudList>
                         </MudPaper>
                     }
-                </MudTabPanel>
-                <MudTabPanel Text="CSV">
-                    <pre class="jw-3d-csv">@(_d.Csv ?? L["CSV 対象外の梁です。"].Value)</pre>
+                    <div class="jw-beampv-3d">
+                        @if (_model is not null)
+                        {
+                            <Beam3DView Model="_model" />
+                        }
+                        else
+                        {
+                            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                        }
+                    </div>
+                    <div class="jw-beampv-csv">
+                        <div class="jw-beampv-csv-title">CSV</div>
+                        <pre class="jw-3d-csv">@(_d.Csv ?? L["CSV 対象外の梁です。"].Value)</pre>
+                    </div>
+                    </div>
                 </MudTabPanel>
                 <MudTabPanel Text="@L["操作"]">
                     @if (_row is not null)
@@ -156,6 +186,7 @@
     [Parameter, EditorRequired] public string BeamId { get; set; } = "";
 
     private BeamPreviewDrawing? _d;
+    private Beam3DModel? _model;
     private BeamRow? _row;
     private int _tab;
     private ElementReference _svg;
@@ -174,18 +205,16 @@
         _d?.HoleGeometry?.Holes.Where(h => h.Manual).ToList() ?? (IReadOnlyList<BeamPreviewHole>)[];
 
     protected override async Task OnInitializedAsync() =>
-        await Ui.RunAsync(async () =>
-        {
-            _d = await Exports.GetBeamPreviewAsync(FloorId, BeamId);
-            await LoadRowAsync();
-        });
+        await ReloadAsync();
 
-    /// <summary>操作で保存したあと、図と梁の情報を読み直す（G 端の位置・CSV の変更・追加した穴を図に出す）。</summary>
+    /// <summary>最初の表示と、操作で保存したあと、図・3D・梁の情報の読み込み（G 端の位置・CSV の変更・追加した穴を図に出す）。図を先に出し、3D は後から足す。</summary>
     private async Task ReloadAsync() =>
         await Ui.RunAsync(async () =>
         {
             _d = await Exports.GetBeamPreviewAsync(FloorId, BeamId);
+            StateHasChanged();
             await LoadRowAsync();
+            _model = await Exports.GetBeam3DAsync(FloorId, BeamId);
         });
 
     private async Task LoadRowAsync()
@@ -385,6 +414,13 @@
         "cyan" => "#00ffff",
         "yellow" => "#ffff00",
         "magenta" => "#ff00ff",
+        "core" => "#96e196",
+        "group" => "#ffc86e",
+        "core-guide" => "#467d46",
+        "group-guide" => "#785c2d",
+        "hole-guide" => "#4b6973",
+        "hidden" => "#008282",
+        "leader" => "#808080",
         _ => "#ffffff",
     };
 

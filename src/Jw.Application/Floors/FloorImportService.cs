@@ -26,7 +26,8 @@ public sealed record UploadedFile(Guid Id, string FileName, long Size);
 /// <summary>取り込み画面の初期表示に必要な情報。</summary>
 public sealed record ImportContext(
     Guid ProjectId, string ProjectName, string? CustomerName, Guid? CustomerId,
-    string? BlockedReason, ParseSettingInput? CustomerSettings, IReadOnlyList<string> ExistingFloors, string SuggestedFloorName);
+    string? BlockedReason, ParseSettingInput? CustomerSettings, IReadOnlyList<string> ExistingFloors, string SuggestedFloorName,
+    IReadOnlyList<string> DodaiBeamCodes);
 
 /// <summary>
 /// 取り込みの指定。旧版（WinForms）と同じく、使用者が指定するのは図面と階名だけ。
@@ -41,8 +42,6 @@ public sealed class ImportInput
     [StringLength(100)]
     public string FloorName { get; set; } = "";
 
-    /// <summary>梁の材料（旧版「モジュール」）。省略時は未設定（予算の作成時に決める）。</summary>
-    public Guid? BeamMaterialId { get; set; }
     /// <summary>面積 0 の候補矩形を除外する（既定）。</summary>
     public bool ExcludeDegenerateRectangles { get; set; } = true;
 }
@@ -56,6 +55,9 @@ public sealed class FloorImportService(
     IAuditLogger audit, TimeProvider clock, Microsoft.Extensions.Logging.ILogger<FloorImportService> logger)
 {
     public const long MaxFileSize = 50L * 1024 * 1024;
+
+    /// <summary>解析設定が未登録の顧客で使う「継手の近接距離」（旧版 NewCustomerNearSpliteMax）。</summary>
+    public const double NewCustomerNearSplitMax = 5;
 
     public async Task<UploadedFile> UploadAsync(Stream content, string fileName, CancellationToken ct = default)
     {
@@ -107,15 +109,16 @@ public sealed class FloorImportService(
                 BeamColor = s.BeamColor, BeamTextColor = s.BeamTextColor, PillarColor = s.PillarColor, PillarPenStyle = s.PillarPenStyle,
                 PillarRecognition = s.PillarRecognition, SplitColor = s.SplitColor, SplitPenStyle = s.SplitPenStyle,
                 SplitRecognition = s.SplitRecognition, NearSplitMax = s.NearSplitMax, DownPillarColor = s.DownPillarColor,
-                BraceColor = s.BraceColor, BraceOrigin = s.BraceOrigin, BraceComponent = s.BraceComponent,
+                BraceColor = s.BraceColor, BraceOrigin = s.BraceOrigin, BraceComponent = s.BraceComponent, Gap200 = s.Gap200,
             };
+        var dodai = await Projects.DodaiBeamCodeService.CodesAsync(db, projectId, ct);
 
         var blocked = p.ImportBlockedReason()
                       ?? (p.CustomerId is null ? "工事に顧客が設定されていません。工事を編集して顧客を選んでください。" : null)
-                      ?? (settings is null ? $"顧客「{p.Customer!.CompanyName}」の解析設定がありません。顧客画面で解析設定を登録してください。" : null);
+                      ?? (dodai.Count == 0 && !p.NoDodaiBeamCode ? "土台梁符号が未登録です。建方図面を取り込む前に、工事の画面で土台梁符号を登録してください。" : null);
 
         var suggested = Enumerable.Range(1, 200).Select(i => $"{i}階").First(n => !floors.Contains(n));
-        return new ImportContext(p.Id, p.Name, p.Customer?.CompanyName, p.CustomerId, blocked, settings, floors, suggested);
+        return new ImportContext(p.Id, p.Name, p.Customer?.CompanyName, p.CustomerId, blocked, settings, floors, suggested, dodai);
     }
 
     /// <summary>解析ジョブを開始してジョブ ID を返す。</summary>
@@ -131,9 +134,11 @@ public sealed class FloorImportService(
         var file = await db.StoredFiles.AsNoTracking().FirstOrDefaultAsync(f => f.Id == input.FileId, ct)
                    ?? throw new NotFoundException("図面ファイル");
         var styles = await LoadStylesAsync(db, ct);
+        var rules = await Settings.ParseRuleService.LoadAsync(db, ct);
 
         // 解析設定は顧客の解析設定から。K 柱種別・線色などは自動解析が図面から決める（手動の指定は持たない）。
-        var s = ctx.CustomerSettings!;
+        // 顧客の解析設定が未登録なら、旧版と同じ初期値（継手の近接距離 5）と図面の推定で解析する。
+        var s = ctx.CustomerSettings ?? new ParseSettingInput { NearSplitMax = NewCustomerNearSplitMax };
         var options = new ParseOptions
         {
             BeamColor = s.BeamColor, BeamTextColor = s.BeamTextColor,
@@ -142,16 +147,17 @@ public sealed class FloorImportService(
             NearSplitMax = s.NearSplitMax, DownPillarColor = s.DownPillarColor, BraceColor = s.BraceColor,
             BraceOrigin = (LianjieParsingMethod)s.BraceOrigin, BraceComponent = (LianjieCompentType)s.BraceComponent,
             ExcludeDegenerateRectangles = input.ExcludeDegenerateRectangles,
+            Gap200 = s.Gap200, Rules = rules, DodaiBeamCodes = ctx.DodaiBeamCodes,
         };
 
         var job = new ParseJob
         {
             Id = Guid.NewGuid(), ProjectId = ctx.ProjectId, FloorName = floorName, FileId = file.Id, FileName = file.FileName,
-            FilePath = files.GetFullPath(file.StorageKey), Options = options, BeamMaterialId = input.BeamMaterialId,
+            FilePath = files.GetFullPath(file.StorageKey), Options = options,
             OwnerUserId = currentUser.Id, OwnerUserName = currentUser.UserName,
             AutoParse = true,
             StyleCandidates = styles,
-            CustomerId = ctx.CustomerId,
+            CustomerId = ctx.CustomerId, HasCustomerSettings = ctx.CustomerSettings is not null,
         };
         jobs.Enqueue(job);
 
@@ -173,9 +179,9 @@ public sealed class FloorImportService(
         var job = new ParseJob
         {
             Id = Guid.NewGuid(), ProjectId = old.ProjectId, FloorName = old.FloorName, FileId = old.FileId, FileName = old.FileName,
-            FilePath = old.FilePath, Options = settings.Apply(old.Options), BeamMaterialId = old.BeamMaterialId,
+            FilePath = old.FilePath, Options = settings.Apply(old.Options),
             OwnerUserId = currentUser.Id, OwnerUserName = currentUser.UserName,
-            AutoParse = false, StyleCandidates = old.StyleCandidates, CustomerId = old.CustomerId,
+            AutoParse = false, StyleCandidates = old.StyleCandidates, CustomerId = old.CustomerId, HasCustomerSettings = old.HasCustomerSettings,
         };
         job.SetAutoResult(AutoParser.Describe(settings, "試行結果から選び直し"), false, old.Fingerprint, settings, old.Trials);
         jobs.Remove(old.Id);
@@ -245,6 +251,23 @@ public sealed class FloorImportService(
             // 画法の記憶に失敗しても、解析結果の保存は有効
             logger.LogWarning(ex, "画法の記憶に保存できませんでした {File}", job.FileName);
         }
+    }
+
+    /// <summary>顧客の解析設定が未登録なら、この図面で使った設定を登録する（登録済みの設定は変えない）。</summary>
+    private static async Task RegisterCustomerSettingsAsync(IAppDbContext db, ParseJob job, CancellationToken ct)
+    {
+        if (job.HasCustomerSettings || job.CustomerId is not { } customerId || job.Chosen is not { } chosen) return;
+        if (await db.CustomerParseSettings.AnyAsync(s => s.CustomerId == customerId, ct)) return;
+        var o = chosen.Apply(job.Options);
+        db.CustomerParseSettings.Add(new Jw.Domain.Customers.CustomerParseSetting
+        {
+            CustomerId = customerId,
+            BeamColor = o.BeamColor, BeamTextColor = o.BeamTextColor,
+            PillarColor = o.PillarColor, PillarPenStyle = o.PillarPenStyle, PillarRecognition = (ShapeRecognition)o.PillarRecognition,
+            SplitColor = o.SplitColor, SplitPenStyle = o.SplitPenStyle, SplitRecognition = (ShapeRecognition)o.SplitRecognition,
+            NearSplitMax = o.NearSplitMax, DownPillarColor = o.DownPillarColor, BraceColor = o.BraceColor,
+            BraceOrigin = (BraceOrigin)o.BraceOrigin, BraceComponent = (BraceComponent)o.BraceComponent, Gap200 = o.Gap200,
+        });
     }
 
     public ParseJob GetJob(Guid jobId)
@@ -368,7 +391,8 @@ public sealed class FloorImportService(
                 LocationX = sub.Location?.X ?? 0, LocationY = sub.Location?.Y ?? 0, Width = sub.Width, Height = sub.Height,
                 DirectionType = (int)sub.DirectionType,
                 KPillarType = (int)sub.KPillarType, BraceComponent = (int)sub.LianjieCompentType, MinimalStrategy = sub.MinimalStrategy,
-                ParseOptionsJson = JsonSerializer.Serialize(job.Options),
+                // 自動解析では、採用した色・描き方を反映した設定を残す
+                ParseOptionsJson = JsonSerializer.Serialize(job.Chosen?.Apply(job.Options) ?? job.Options),
                 WarningsJson = r.Warnings.Count > 0 ? JsonSerializer.Serialize(r.Warnings) : null,
                 ParseElapsedMs = r.ElapsedMs,
             };
@@ -376,14 +400,13 @@ public sealed class FloorImportService(
 
             // 明细的所属楼层改为新 Floor 的 Id（解析器生成时是临时的 JwProjectSubData.Id）
             var floorKey = floor.Id.ToString();
-            var beamMaterial = job.BeamMaterialId is { } mid ? await db.Materials.AsNoTracking().FirstOrDefaultAsync(m => m.Id == mid, ct) : null;
             foreach (var b in r.Beams)
             {
                 b.JwProjectSubDataId = floorKey;
                 b.FloorName = name;
-                // 旧版：取り込み時に選んだ「モジュール」（梁材料）を全梁に設定
-                b.BeamXHId = beamMaterial?.Id.ToString() ?? "";
-                b.BeamXHName = beamMaterial?.GeneralTitle ?? "";
+                // 幅の区分だけの仮の型。具体的な型番は予算の作成時に幅ごとに選び、梁に書き戻す
+                b.BeamXHId = "";
+                b.BeamXHName = JwConstants.GenericBeamName(b.WidthType);
             }
             foreach (var x in r.Pillars) x.JwProjectSubDataId = floorKey;
             foreach (var x in r.LinkParts) x.JwProjectSubDataId = floorKey;
@@ -402,6 +425,7 @@ public sealed class FloorImportService(
             ParseRows.AddInOrder(db, db.FloorAddedHoleMarks, r.AddedHoleMarks);
 
             await ProjectStats.RecalculateAsync(db, project, addedFloor: floor, ct: ct);
+            await RegisterCustomerSettingsAsync(db, job, ct);
             await db.SaveChangesAsync(ct);
 
             await audit.LogAsync(new AuditEntry(AuditCategory.Action, "FloorImport",

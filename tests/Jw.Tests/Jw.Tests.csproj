@@ -35,8 +35,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Jw.Infrastructure\Jw.Infrastructure.csproj" />
     <ProjectReference Include="..\..\tools\LegacyImport\LegacyImport.csproj" />
-    <!-- 出力 JWW の比較用（ネイティブの JwwHelper を直接読む） -->
-    <Reference Include="JwwHelper"><HintPath>..\..\native\JwwHelper\x64\Release\Output\JwwHelper.dll</HintPath></Reference>
   </ItemGroup>
 
 </Project>

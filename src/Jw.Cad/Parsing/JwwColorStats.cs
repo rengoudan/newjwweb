@@ -43,11 +43,8 @@ public sealed class JwwColorStats
     public static JwwColorStats Read(string path)
     {
         var stats = new JwwColorStats();
-        // 鍘熺敓 JwwHelper 銇潪銈广儸銉冦儔銈汇兗銉曪紙JwwNative 鍙傜収锛?        lock (JwShapeCommon.JwwNative.Sync)
-        {
-            using var reader = new JwwReader();
-            reader.Read(path, r => stats.Collect(r));
-        }
+        using var reader = new JwwReader();
+        reader.Read(path, r => stats.Collect(r));
         return stats;
     }
 

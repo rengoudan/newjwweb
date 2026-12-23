@@ -36,13 +36,18 @@ namespace JwShapeCommon
         /// <summary>同じ線とみなす許容差（図面座標。実寸 1mm）。</summary>
         public static double Tolerance(double scale) => 1.0 / (scale > 0 ? scale : 1);
 
-        // ───────────── 梁の芯芯寸法（プレビュー・jww 出力で共通の段の分け方：旧版 jwtest GridDimension） ─────────────
+        // ───────────── 2026年12月1日 梁の芯芯寸法（解析プレビュー・jww 出力で共通） ─────────────
 
-        /// <summary>梁 1 本の芯芯情報（図面座標）：Center＝中心線（水平＝Y、垂直＝X）、Start/End＝芯芯の両端。</summary>
+        /// <summary>梁 1 本の芯芯情報（図面座標）：Center＝中心線（水平＝Y、垂直＝X）、Start/End＝芯芯の両端。Web のプレビューは保存データから、jww 出力は画布の梁から作る。</summary>
         public readonly record struct BeamSpan(BeamDirectionType Dir, double Center, double Start, double End);
 
-        /// <summary>1 段分：同じ中心線の梁の芯芯（Start 昇順）。</summary>
+        public static BeamSpan SpanOf(JwBeam b) => new(b.DirectionType, CenterLineOf(b), b.StartCenter, b.EndCenter);
+
+        /// <summary>1 段分：同じ中心線の梁の芯芯（Start, End：図面座標、Start 昇順）。</summary>
         public sealed record Layer(double CenterLine, List<(double Start, double End)> Spans);
+
+        /// <summary>梁の中心線（水平＝Y、垂直＝X）。CenterLine が未設定（0）のときは Center を使う。</summary>
+        public static double CenterLineOf(JwBeam b) => b.CenterLine != 0 ? b.CenterLine : b.Center;
 
         /// <summary>同じ中心線の梁ごとに 1 段にまとめる（CenterLine 昇順）。同じ芯芯の梁（重なり）は 1 つにまとめる。</summary>
         public static List<Layer> Layers(IEnumerable<BeamSpan> beams, BeamDirectionType dir, double tol)
@@ -52,8 +57,9 @@ namespace JwShapeCommon
             {
                 double s = Math.Min(b.Start, b.End), e = Math.Max(b.Start, b.End);
                 if (e - s <= tol) continue;
-                if (layers.Count == 0 || Math.Abs(layers[^1].CenterLine - b.Center) > tol)
-                    layers.Add(new Layer(b.Center, new List<(double, double)>()));
+                double cl = b.Center;
+                if (layers.Count == 0 || Math.Abs(layers[^1].CenterLine - cl) > tol)
+                    layers.Add(new Layer(cl, new List<(double, double)>()));
                 var spans = layers[^1].Spans;
                 if (!spans.Any(p => Math.Abs(p.Start - s) <= tol && Math.Abs(p.End - e) <= tol))
                     spans.Add((s, e));
@@ -63,8 +69,10 @@ namespace JwShapeCommon
         }
 
         /// <summary>
-        /// 中心線の中間値（最小と最大の中央）で 2 つに分ける。High＝中間値以上（水平梁は上側、垂直梁は右側）、
-        /// Low＝未満（下側・左側）。同じ方向の中で起点・終点が同じ寸法は 1 つだけ残す。空になった段は詰める。
+        /// 中心線の中間値（最小と最大の中央）で 2 つに分ける。
+        /// High＝中間値以上（水平梁なら上側、垂直梁なら右側）：内側から外側へ CenterLine 昇順（大きいほど外側）。
+        /// Low＝中間値未満（水平梁なら下側、垂直梁なら左側）：内側から外側へ CenterLine 降順（小さいほど外側）。
+        /// 同じ方向の中で起点・終点が同じ寸法は 1 つだけ残す（High の内側 → 外側、Low の内側 → 外側の順で最初のもの）。空になった段は詰める。
         /// </summary>
         public static (List<Layer> High, List<Layer> Low) SplitLayers(IEnumerable<BeamSpan> beams, BeamDirectionType dir, double tol)
         {
@@ -91,7 +99,9 @@ namespace JwShapeCommon
                 }
                 return result;
             }
-            return (Dedup(high), Dedup(low));
+            high = Dedup(high);
+            low = Dedup(low);
+            return (high, low);
         }
     }
 }

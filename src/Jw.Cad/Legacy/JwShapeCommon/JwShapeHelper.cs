@@ -1,11 +1,6 @@
 using JwCore;
 using JwShapeCommon.Model;
-using System;
-using System.Collections.Generic;
 using System.Drawing;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -34,6 +29,11 @@ namespace JwShapeCommon
                 jwBeam.EndTelosType= beam.EndTelosType;
                 jwBeam.StartCenter = beam.StartCenter;
                 jwBeam.EndCenter = beam.EndCenter;
+                // 2026年12月1日 加工点位（holeorder）需要的项目：原来未复制，垂直梁的梁図JW 中间孔全部丢失、G 端偏移不对
+                jwBeam.BaiFangGTBDistance = beam.BaiFangGTBDistance;
+                jwBeam.CopyWidthFrom(beam);
+                jwBeam.BeamCode = beam.BeamCode;
+                jwBeam.Length = beam.Length;
 
                 foreach(var p in beam.ZhuBlocks)
                 {
@@ -82,7 +82,11 @@ namespace JwShapeCommon
                             Id = hole.Id,
                             HoleType = hole.HoleType,
                             HasBhLinkHole=hole.HasBhLinkHole,
-                            HasPreLinkHole=hole.HasPreLinkHole
+                            HasPreLinkHole=hole.HasPreLinkHole,
+                            IsMachining=hole.IsMachining,
+                            IsBias=hole.IsBias,
+                            HoleCenter=hole.HoleCenter,
+                            PairPitch=hole.PairPitch, // 2026年12月10日
                         };
                         if(jh.HasLocationCenter)
                         {
@@ -162,20 +166,45 @@ namespace JwShapeCommon
 
         private const double GoldenAngle = 137.508; // 黄金角度
 
+        /// <summary>
+        /// 2026年12月2日 工区の色。原来按 13 等分色相生成，A（0°赤）と B（27.7°橙赤）など隣の工区が見分けにくかった。
+        /// 固定の配色表にし、隣り合う文字は色相が大きく離れるように並べる（黒背景で見える明るさ。白・灰は「未設定」「CSV 対象外」用に使わない）。
+        /// </summary>
+        private static readonly Color[] GongquPalette =
+        {
+            Color.FromArgb(230,  25,  75), // A 赤
+            Color.FromArgb(  0, 130, 255), // B 青
+            Color.FromArgb(255, 225,  25), // C 黄
+            Color.FromArgb( 60, 180,  75), // D 緑
+            Color.FromArgb(245, 130,  48), // E 橙
+            Color.FromArgb(170,  90, 255), // F 紫
+            Color.FromArgb( 70, 240, 240), // G シアン
+            Color.FromArgb(240,  50, 230), // H マゼンタ
+            Color.FromArgb(190, 240,  60), // I ライム
+            Color.FromArgb(250, 160, 190), // J ピンク
+            Color.FromArgb(  0, 160, 140), // K ティール
+            Color.FromArgb(200, 170, 255), // L ラベンダー
+            Color.FromArgb(170, 110,  40), // M 茶
+            Color.FromArgb(255, 235, 160), // N ベージュ
+            Color.FromArgb(170,  30,  60), // O えんじ
+            Color.FromArgb(130, 255, 190), // P ミント
+            Color.FromArgb(150, 150,   0), // Q オリーブ
+            Color.FromArgb(255, 200, 150), // R アプリコット
+            Color.FromArgb( 90, 120, 255), // S 藤青
+            Color.FromArgb(255, 110,   0), // T 濃い橙
+            Color.FromArgb(  0, 255, 120), // U 若緑
+            Color.FromArgb(200,   0, 120), // V ラズベリー
+            Color.FromArgb(140, 200, 255), // W 水色
+            Color.FromArgb(210, 180,  60), // X 金
+            Color.FromArgb(255, 140, 220), // Y 薄いマゼンタ
+            Color.FromArgb(100, 200, 100), // Z 苔緑
+        };
+
         public static Color GetLetterColor(char letter)
         {
             int index = char.ToUpper(letter) - 'A'; // 0..25
-
-            int hueIndex = index % 13;      // 13 个色相
-            int toneIndex = index / 13;     // 0 或 1，两档亮度
-
-            double hue = hueIndex * (360.0 / 13.0); // 均匀分布 13 色
-            double saturation = 0.80;
-
-            // 两档亮度：一浅一深，但都不黑
-            double lightness = (toneIndex == 0) ? 0.60 : 0.40;
-
-            return FromHsl(hue, saturation, lightness);
+            if (index >= 0 && index < GongquPalette.Length) return GongquPalette[index];
+            return GetHighContrastColor(letter); // A～Z 以外（念のため）
         }
 
         public static Color GetHighContrastColor(char letter)

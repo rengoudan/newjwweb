@@ -1,11 +1,5 @@
 using JwCore;
 using JwwHelper;
-using System;
-using System.Collections.Generic;
-using System.Drawing;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -260,7 +254,6 @@ namespace JwShapeCommon
             BlockLines.Add(BottomLine);
             RightLine=new JwXian(BottomRight,TopRight);
             BlockLines.Add(RightLine);
-            //CalculateCenter();
             JisuanWidthHeight();
             if (Width == Height || Math.Round(Width, 2) == Math.Round(Height, 2))
             {
@@ -271,15 +264,6 @@ namespace JwShapeCommon
 
         public bool HasCenter { get; set; } = false;
 
-
-        private void CalculateCenter()
-        {
-            if (TopLeft != null && TopRight != null && BottomLeft != null && BottomRight != null)
-            {
-                
-                CenterPoint = new JWPoint((TopRight.X + TopLeft.X) / 2, (TopRight.Y + BottomLeft.Y) / 2);
-            }
-        }
 
         /// <summary>
         /// 前提都是矩形

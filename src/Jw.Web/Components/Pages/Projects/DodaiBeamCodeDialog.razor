@@ -1,0 +1,119 @@
+@using Jw.Application.Projects
+@inject DodaiBeamCodeService Service
+@inject UiRunner Ui
+@inject IDialogService Dialogs
+@inject ICurrentUser CurrentUser
+
+@* 土台梁符号の登録（旧版 DodaiBeamCodeForm） *@
+<MudDialog>
+    <DialogContent>
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                @L["土台図面で使った梁符号を入力してください（1 行に 1 つ。Excel などからの貼り付け可）。建方図面の梁符号が土台と重なる場合、土台の最大の符号の次へずらします（例：土台 B12A → 建方 B12B）。"]
+            </MudText>
+            <MudGrid Spacing="3">
+                <MudItem xs="12" sm="6">
+                    <MudTextField T="string" @bind-Value="_text" Label="@L["土台梁符号"]" Lines="12" Immediate="true" DebounceInterval="200"
+                                  Variant="Variant.Outlined" Disabled="@(_none || !CanSave)" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudText Typo="Typo.subtitle2">@L["保存される内容"]</MudText>
+                    <div class="jw-dodai-preview">
+                        @foreach (var c in Preview.Kept)
+                        {
+                            var merged = Preview.Merged.Where(m => m.KeptAs == c).Select(m => m.Removed).ToList();
+                            <div><b>@c</b>@if (merged.Count > 0) { <span class="jw-sub ml-2">@string.Format(L["{0} をまとめる"], string.Join("・", merged))</span> }</div>
+                        }
+                        @foreach (var c in Preview.Invalid)
+                        {
+                            <div class="jw-text-error"><b>@c</b><span class="ml-2">@L["梁符号の形式ではありません"]</span></div>
+                        }
+                    </div>
+                    <MudText Typo="Typo.caption" Color="@(Preview.Invalid.Count > 0 ? Color.Error : Color.Secondary)">@Summary</MudText>
+                </MudItem>
+            </MudGrid>
+            <MudCheckBox T="bool" @bind-Value="_none" Color="Color.Primary" Label="@L["土台梁符号なし（確認済み）"]" Disabled="!CanSave" />
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => MudDialog.Cancel()">@(CanSave ? L["キャンセル"] : L["閉じる"])</MudButton>
+        @if (CanSave)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync"
+                       Disabled="@(_loading || _saving || Preview.Invalid.Count > 0 || (!_none && Preview.Kept.Count == 0))">@L["保存"]</MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = default!;
+    [Parameter] public Guid ProjectId { get; set; }
+
+    private static readonly DodaiCodesPreview Empty = new([], [], []);
+    private string? _text;
+    private bool _none, _saving, _loading = true;
+
+    private bool CanSave => CurrentUser.HasPermission(Permissions.Projects.Edit) || CurrentUser.HasPermission(Permissions.Projects.Import);
+    private DodaiCodesPreview Preview => _none ? Empty : DodaiCodesPreview.Parse(_text);
+
+    private string Summary => _none
+        ? L["土台梁符号なしとして保存します。"]
+        : string.Format(L["保存 {0} 件"], Preview.Kept.Count)
+          + (Preview.Merged.Count > 0 ? string.Format(L["・まとめる {0} 件"], Preview.Merged.Count) : "")
+          + (Preview.Invalid.Count > 0 ? string.Format(L["・形式エラー {0} 件"], Preview.Invalid.Count) : "");
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ok = await Ui.RunAsync(async () =>
+        {
+            var s = await Service.GetAsync(ProjectId);
+            _text = string.Join("\n", s.Codes);
+            _none = s.NoDodaiBeamCode && s.Codes.Count == 0;
+        });
+        _loading = false;
+        if (!ok) MudDialog.Cancel();
+    }
+
+    private async Task SaveAsync()
+    {
+        var preview = Preview;
+        if (preview.Merged.Count > 0)
+        {
+            var lines = preview.Merged.GroupBy(m => m.KeptAs).Select(g => $"{string.Join("・", g.Select(m => m.Removed))} → {g.Key}");
+            var yes = await Dialogs.ShowMessageBoxAsync(L["同じ基準の符号をまとめる"],
+                string.Format(L["同じ基準の梁符号は、尾字母が最大の 1 つだけ残します（{0}）。よろしいですか？"], string.Join("、", lines)),
+                yesText: L["保存する"], cancelText: L["戻る"]);
+            if (yes != true) return;
+        }
+        _saving = true;
+        DodaiSaveResult? result = null;
+        var ok = await Ui.RunAsync(async () => result = await Service.SaveAsync(ProjectId, _text, _none), L["保存しました。"]);
+        _saving = false;
+        if (!ok) return;
+        if (result!.Changed && result.ParsedFloors > 0 && CurrentUser.HasPermission(Permissions.Projects.Edit))
+        {
+            var yes = await Dialogs.ShowMessageBoxAsync(L["梁番号の一括付け直し"],
+                L["取り込み済みの階の梁番号は、まだ以前の土台梁符号で付けられています。今すぐ付け直しますか？手で直した梁番号も規則どおりに戻ります（後で工事の画面からも実行できます）。"],
+                yesText: L["付け直す"], cancelText: L["後で"]);
+            if (yes == true) await RenumberAsync(Ui, Service, L, ProjectId);
+        }
+        MudDialog.Close(DialogResult.Ok(true));
+    }
+
+    public static async Task RenumberAsync(UiRunner ui, DodaiBeamCodeService service, IStringLocalizer<SharedResource> l, Guid projectId) =>
+        await ui.RunAsync(() => service.RenumberAsync(projectId), l["梁番号を付け直しました。"]);
+
+    /// <summary>登録画面を開く。保存したら true。</summary>
+    public static async Task<bool> ShowAsync(IDialogService dialogs, IStringLocalizer<SharedResource> l, Guid projectId)
+    {
+        var dialog = await dialogs.ShowAsync<DodaiBeamCodeDialog>(l["土台梁符号"],
+            new DialogParameters<DodaiBeamCodeDialog> { { x => x.ProjectId, projectId } },
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, BackdropClick = false });
+        return await dialog.Result is { Canceled: false };
+    }
+}

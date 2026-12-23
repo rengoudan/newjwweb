@@ -7,16 +7,17 @@ using Jw.Domain.Auditing;
 using Jw.Domain.Authorization;
 using Jw.Domain.Projects;
 using JwCore;
+using JwShapeCommon;
 using Microsoft.EntityFrameworkCore;
 
 namespace Jw.Application.Floors;
 
 /// <summary>
-/// 要確認の判定（旧版 FloorCheck と同じ基準）：梁が無い・柱が無い・穴が 1 つも無い梁がある。
+/// 要確認の判定（旧版 FloorCheck と同じ基準）：梁が無い・柱が無い・穴が 1 つも無い梁がある・G 端の追加穴を削除した梁がある。
 /// </summary>
-public sealed record FloorCheck(int BeamRows, int PillarRows, int BeamsWithoutHoles)
+public sealed record FloorCheck(int BeamRows, int PillarRows, int BeamsWithoutHoles, int BeamsDroppedGExtra = 0)
 {
-    public bool NeedsCheck => PillarRows == 0 || BeamRows == 0 || BeamsWithoutHoles > 0;
+    public bool NeedsCheck => PillarRows == 0 || BeamRows == 0 || BeamsWithoutHoles > 0 || BeamsDroppedGExtra > 0;
 
     public string Reason
     {
@@ -26,6 +27,7 @@ public sealed record FloorCheck(int BeamRows, int PillarRows, int BeamsWithoutHo
             if (BeamRows == 0) parts.Add("梁なし");
             if (PillarRows == 0) parts.Add("柱なし");
             if (BeamsWithoutHoles > 0) parts.Add($"穴なし梁 {BeamsWithoutHoles}本");
+            if (BeamsDroppedGExtra > 0) parts.Add($"G端追加穴削除 {BeamsDroppedGExtra}本");
             return string.Join("・", parts);
         }
     }
@@ -33,12 +35,21 @@ public sealed record FloorCheck(int BeamRows, int PillarRows, int BeamsWithoutHo
 
 public sealed record FloorListItem(
     Guid Id, Guid ProjectId, string Name, int BeamCount, int PillarCount, int KPillarCount, int SinglePillarCount,
-    int BCount, int BGCount, int ExportCount, string? ScaleText, DateTime CreatedAt, string? CreatedByName, FloorCheck Check);
+    int BCount, int BGCount, int ExportCount, string? ScaleText, DateTime CreatedAt, string? CreatedByName, FloorCheck Check)
+{
+    /// <summary>梁全長（mm。梁の長さの合計）と幅ごとの内訳。</summary>
+    public FloorBeamLength BeamLength { get; init; } = new();
+}
 
 public sealed record BeamRow(
     string Id, string BeamCode, string InitialBeamCode, string? GongQu, BeamDirectionType Direction, double Length,
     KongzuType StartType, KongzuType EndType, int HoleCount, bool IsQiegeBeam, bool HasCsv, double X, double Y,
-    bool HasBfg = false, BaiFangGTBDistanceType BfgDistance = BaiFangGTBDistanceType.A35);
+    bool HasBfg = false, BaiFangGTBDistanceType BfgDistance = BaiFangGTBDistanceType.A35,
+    bool DroppedGExtra = false, BeamWidthType Width = BeamWidthType.W100)
+{
+    /// <summary>要確認の理由（無ければ空）：穴が 1 つも無い、または柱の穴と近すぎて G 端の追加穴を削除した。</summary>
+    public string CheckReason => HoleCount == 0 ? "穴なし" : DroppedGExtra ? "G端追加穴削除" : "";
+}
 
 public sealed record PillarRow(string Id, string PillarCode, PillarBaseType BaseType, string? TaggTitle, double X, double Y);
 
@@ -77,10 +88,22 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
         currentUser.Require(Permissions.Projects.View);
         await using var db = await dbFactory.CreateAsync(ct);
         var floors = await db.Floors.AsNoTracking().Where(f => f.ProjectId == projectId).OrderBy(f => f.CreatedAt).ToListAsync(ct);
-        var checks = await ChecksAsync(db, floors.Select(f => f.Id.ToString()).ToList(), ct);
+        var keys = floors.Select(f => f.Id.ToString()).ToList();
+        var checks = await ChecksAsync(db, keys, ct);
+        var lengths = (await db.FloorBeams.Where(b => keys.Contains(b.JwProjectSubDataId))
+                .GroupBy(b => new { b.JwProjectSubDataId, b.WidthType })
+                .Select(g => new { g.Key.JwProjectSubDataId, g.Key.WidthType, Length = g.Sum(b => b.Length) }).ToListAsync(ct))
+            .ToLookup(x => x.JwProjectSubDataId);
         return floors.Select(f => new FloorListItem(f.Id, f.ProjectId, f.Name, f.BeamCount, f.PillarCount, f.KPillarCount,
             f.SinglePillarCount, f.BCount, f.BGCount, f.ExportCount, f.ScaleText, f.CreatedAt, f.CreatedByName,
-            checks.GetValueOrDefault(f.Id.ToString(), new FloorCheck(0, 0, 0)))).ToList();
+            checks.GetValueOrDefault(f.Id.ToString(), new FloorCheck(0, 0, 0)))
+        {
+            BeamLength = new FloorBeamLength
+            {
+                W100 = lengths[f.Id.ToString()].Where(x => x.WidthType != BeamWidthType.W200).Sum(x => x.Length),
+                W200 = lengths[f.Id.ToString()].Where(x => x.WidthType == BeamWidthType.W200).Sum(x => x.Length),
+            },
+        }).ToList();
     }
 
     /// <summary>要確認の階（ワークベンチの「対応が必要なもの」用）。</summary>
@@ -114,7 +137,7 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
         var beams = (await db.FloorBeams.AsNoTracking().Where(b => b.JwProjectSubDataId == key).ToListAsync(ct))
             .Select(b => new BeamRow(b.Id, b.BeamCode, b.InitialBeamCode, b.GongQu, b.DirectionType, b.Length,
                 b.StartTelosType, b.EndTelosType, holeCounts.GetValueOrDefault(b.Id), b.IsQiegeBeam, b.HasCsv,
-                b.CenterPoint?.X ?? b.Location?.X ?? 0, b.CenterPoint?.Y ?? b.Location?.Y ?? 0, b.HasBFG, b.BaiFangGTBDistance))
+                b.CenterPoint?.X ?? b.Location?.X ?? 0, b.CenterPoint?.Y ?? b.Location?.Y ?? 0, b.HasBFG, b.BaiFangGTBDistance, b.HasDroppedGExtraHole, b.WidthType))
             .OrderBy(b => b.BeamCode, NaturalComparer.Instance).ToList();
 
         var pillars = (await db.FloorPillars.AsNoTracking().Where(p => p.JwProjectSubDataId == key).ToListAsync(ct))
@@ -129,7 +152,7 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
             .Select(l => new LianjieRow(l.Id, l.Length, l.Start.X, l.Start.Y, l.End.X, l.End.Y)).ToList();
 
         var warnings = string.IsNullOrEmpty(f.WarningsJson) ? [] : JsonSerializer.Deserialize<List<string>>(f.WarningsJson) ?? [];
-        var check = new FloorCheck(beams.Count, pillars.Count, beams.Count(b => b.HoleCount == 0));
+        var check = new FloorCheck(beams.Count, pillars.Count, beams.Count(b => b.HoleCount == 0), beams.Count(b => b.DroppedGExtra));
 
         return new FloorWorkbench(f.Id, f.ProjectId, f.Project.Name, f.Name, f.ScaleText, f.SourceFile?.FileName, f.SourceFileId,
             f.CreatedAt, f.CreatedByName, warnings, f.ParseOptionsJson, f.ParseElapsedMs, check, f.KPillarType, f.BraceComponent,
@@ -161,6 +184,19 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
         beam.HasCsv = input.HasCsv;
         if (bfg is { } newBfg) beam.BaiFangGTBDistance = newBfg;
         await db.SaveChangesAsync(ct);
+        if (bfg is not null)
+        {
+            // 位置が変わると G 端の追加穴を削除するか（要確認）も変わることがあるので、計算し直して保存する
+            var floor = await db.Floors.AsNoTracking().FirstAsync(f => f.Id == floorId, ct);
+            var data = await ExportService.LoadFloorDataAsync(db, floor, ct);
+            var dropped = data.DataToCanvas(await ExportService.LoadSettingsAsync(db, ct), ExportService.ParseSettingsOf(floor))
+                .Beams.FirstOrDefault(x => x.Id == beam.Id)?.HasDroppedGExtraHole;
+            if (dropped is { } g && g != beam.HasDroppedGExtraHole)
+            {
+                beam.HasDroppedGExtraHole = g;
+                await db.SaveChangesAsync(ct);
+            }
+        }
 
         await audit.LogAsync(new AuditEntry(AuditCategory.Data, AuditActions.Update, $"梁「{code}」を変更（{beam.FloorName}）")
         {
@@ -224,7 +260,10 @@ public sealed class FloorService(IAppDbContextFactory dbFactory, ICurrentUser cu
             .GroupBy(p => p.JwProjectSubDataId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
         var noHole = await db.FloorBeams.Where(b => keys.Contains(b.JwProjectSubDataId) && !db.FloorHoles.Any(h => h.JwBeamDataId == b.Id))
             .GroupBy(b => b.JwProjectSubDataId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
-        return keys.ToDictionary(k => k, k => new FloorCheck(beams.GetValueOrDefault(k), pillars.GetValueOrDefault(k), noHole.GetValueOrDefault(k)));
+        var dropped = await db.FloorBeams.Where(b => keys.Contains(b.JwProjectSubDataId) && b.HasDroppedGExtraHole)
+            .GroupBy(b => b.JwProjectSubDataId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+        return keys.ToDictionary(k => k, k => new FloorCheck(beams.GetValueOrDefault(k), pillars.GetValueOrDefault(k),
+            noHole.GetValueOrDefault(k), dropped.GetValueOrDefault(k)));
     }
 }
 

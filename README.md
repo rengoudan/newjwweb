@@ -3,13 +3,14 @@
 D:\code\jw（WinForms 版）的 Web 版本。保持核心业务流程，新增用户管理和业务数据操作审计。
 
 - 本仓库**不引用** D:\code\jw 的任何工程，需要的类库按 Web 特性在这里重写。
-- 唯一例外是 `native/JwwHelper`（C++/CLI 的 jww 读写库）：从旧仓库拷贝而来，C++ 源码未改。
+- jww 读写用 `src/JwwHelper`（纯 C#，随旧版一起从 C++/CLI 改写而来），不再需要 C++ 工具链和 VC++ 运行库。
+- 已同步到旧版提交 `62a8e17`（2026-12），见「第 8 阶段」。
 
 ## 技术栈
 
 | 层 | 选型 |
 |---|---|
-| 运行时 | .NET 10 LTS，**Windows x64**（JwwHelper 依赖 C++/CLI + MFC） |
+| 运行时 | .NET 10 LTS，**Windows x64** |
 | Web | ASP.NET Core Blazor Web App（Interactive Server），上传/下载用 Minimal API |
 | UI | MudBlazor |
 | 数据 | EF Core 10 + SQL Server（新库，旧数据等测试需要时再导入） |
@@ -20,18 +21,20 @@ D:\code\jw（WinForms 版）的 Web 版本。保持核心业务流程，新增�
 ## 目录结构
 
 ```
-native/JwwHelper/        C++/CLI，.NET 10，x64（拷贝自旧仓库）
+src/JwwHelper/           jww 读写（C#）
+native/JwwHelper/        旧的 C++/CLI 版 JwwHelper，已不参与构建，仅作对照
 src/Jw.Domain/           实体、审计基类和接口、用户/角色、权限定义
-src/Jw.Cad/              jww 解析（Legacy/ 为移植的旧版解析器）、导出（Export/）、梁 3D 的 CSV 解析（Beam3D/）；原生调用经 JwwNative.Sync 串行
+src/Jw.Cad/              jww 解析（Legacy/ 为移植的旧版解析器）、导出（Export/）、梁 3D 的 CSV 解析（Beam3D/）
 src/Jw.Application/      业务服务、DTO、权限校验、当前用户
 src/Jw.Infrastructure/   DbContext、迁移、审计拦截器、初始数据
 src/Jw.Web/              Blazor 站点（页面、登录、权限策略）
 tests/Jw.Tests/          自动化测试（SQLite 内存库）
-tools/JwwSmokeTest/      第 0 阶段：JwwHelper 读写冒烟测试
-tools/ParseRegression/   与旧版解析・导出结果的回归比对
+tools/JwwSmokeTest/      JwwHelper 读写冒烟测试
+tools/Regression/        与旧版的回归比对：一条命令生成旧版基准并逐用例比较（run.ps1）
+tools/ParseRegression/   回归比对中新版一侧的执行和比较
 tools/LegacyImport/      旧版数据库 → 新库的迁移工具
 deploy/                  IIS 部署说明
-scripts/                 构建（native）、发布、IIS 初次配置
+scripts/                 发布、IIS 初次配置
 ```
 
 ## 阶段
@@ -44,6 +47,9 @@ scripts/                 构建（native）、发布、IIS 初次配置
 | 3 | 上传 jww、后台解析、楼层作业台、要確認 | ✅ 完成 |
 | 4 | 图纸预览、全部导出和批量 zip、ワークベンチ | ✅ 完成 |
 | 5 | 3D 预览、IIS 部署、旧数据导入工具 | ✅ 完成 |
+| 6～7 | 图纸预览的操作与显示、穴的手动追加 | ✅ 完成 |
+| 8 | 同步旧版到 `62a8e17`（200 幅梁、土台梁符号、各种规则设定、多层 CSV、梁統計等） | ✅ 完成 |
+| 9 | 梁画面内的 3D、建筑整体 3D | ✅ 完成 |
 
 ## 第 0 阶段结论（2026-11-25）
 
@@ -116,10 +122,9 @@ scripts/                 构建（native）、发布、IIS 初次配置
 
 解析器的状态处理（多用户 Web 的要求）：
 - 旧版 `JwFileConsts` 等静态可变状态全部删除。比例尺、精度、解析设定、导出设定、事件都放进每张图纸各自的 `JwDrawing` 对象，并发解析互不影响（有测试覆盖）。
-- 原生 JwwHelper 不是线程安全的，所有调用都用 `JwwNative.Sync` 串行化。
-- 原生读取原来以独占方式打开文件、且不检查打开结果，文件被其他句柄占用时会直接崩溃（SEHException）。已改为共享读，失败时抛 `IOException`。
+- jww 读写改为 C# 后没有全局状态，不再需要串行化（原来的 `JwwNative.Sync` 已删除）。
 
-与旧版对照（`tools/ParseRegression`，用旧版 DLL 生成基准后逐项比较）：
+与旧版对照（当时的结论；现在的比对方法见「第 8 阶段」）：
 - 14 个用例全部一致，或只有梁编号后缀不同。
 - **旧版自身的结果不确定**：`FindRectangles` 用 `Parallel.For`，同一张图多次解析，梁数会在 855–858 之间变化，梁编号后缀也会变。新版改为确定性的两阶段实现。
 - 剩余差异只来自面积为 0 的退化矩形。新增选项 `ExcludeDegenerateRectangles`（默认开启）排除它们；关闭时与旧版完全一致。
@@ -177,6 +182,45 @@ dotnet run --project tools/LegacyImport -- --sqlite "D:\旧版\jwdata.db" --targ
   - 顧客 9、工事 4、階 4、梁 105、穴 539 等全部迁移，核对全部一致。
   - 迁移后的楼层，5 种导出全部正常。
 
+## 第 8 阶段内容：同步旧版（2026-12）
+
+| 模块 | 内容 |
+|---|---|
+| 解析 | 200×200 梁（宽度识别、端部偏移、勝方 200 时的隙間、連結取付点）、G 端追加穴与柱穴过近时删除并标为要確認、追加穴、柱符号按内容识别、材料与梁符号规则 |
+| 系统设定 | 「出力」「穴の設定」「連結の設定」三页。全员共用，只有管理员能改，改动记入审计。影响解析的设定在导入时随楼层保存，**已导入的楼层不受影响**，需要重新导入才会反映 |
+| 顧客 | 解析設定增加「200 幅の隙間」。没有解析設定的顧客也能导入：先从图纸推定，保存时把实际使用的设定登记为该顧客的设定 |
+| 工事 | 可以直接输入新顧客名；土台梁符号的登记（导入前必填，或勾选「なし」）；梁番号の一括付け直し；最多可导入「階数＋1」张 |
+| 予算 | 按梁宽选择型番，材料增加「梁の幅」 |
+| 出力 | 増加「金物伏図」；一括出力可选种类和楼层；多层 CSV 可分文件、连番续接或合成一个文件；逐项显示成功、跳过、失败 |
+| 梁 | 単体図改为带寸法链的图；3D 显示 B/BG 金物，鼠标指向时分解；「梁統計」页面和 Excel 导出 |
+
+用旧版解析过、且没有保存中心点的老数据，预览和导出时会提示重新导入。
+
+与旧版不同的地方：
+- 解析設定的保存：顧客已有设定时，保存楼层不会改写它（旧版每次保存都会覆盖）。使用过的设定改由「画法の記憶」记住。
+- 不做：授权、安装包和自动更新、错误上报、本地数据库备份、作业文件夹。
+
+### 与旧版的回归比对
+
+```powershell
+./tools/Regression/run.ps1
+```
+
+- 从 `D:\code\jw` 取出 `run.ps1` 中固定的提交，编译到 `artifacts/regression`，对每个用例生成旧版的解析结果、CSV 和 JWW，再与新版逐项比较。不改动 `D:\code\jw`。
+- 建筑整体 3D 另外比较：先运行 `run.ps1`，再运行 `./tools/Regression/run-3d.ps1`。它把几个用例当作一个工事的各层，直接运行旧版的 3D 代码，逐个部件比较说明文字和范围。
+- 用例在 `tools/Regression/cases.json`。图纸放在 `tools/Regression/drawings`，含业务内容，**不提交到仓库**，换电脑时需要自己放入。
+- 视为一致的差异只有：形状相同的梁之间 A/B/C 后缀、梁的顺序和连番。旧版自身每次结果就不同，新版固定为确定的顺序。
+- 旧版有新改动要同步时，修改 `run.ps1` 的 `LegacyCommit` 后重跑，差异就是需要同步的内容。
+
+## 第 9 阶段内容：3D（2026-12）
+
+| 模块 | 内容 |
+|---|---|
+| 梁画面 | 2D 图、3D、CSV 放在同一页（窄屏上下排列）。加穴、移动、删除、修改端部后 3D 立即更新，视角不变 |
+| 建筑整体 3D | 工事页「3D 表示（建物全体）」。各层自动排序并上下对位（柱与叉線 → 通り芯 → 外形），显示梁、穴、柱、連接線、B/BG 金物；与上层叉線对不上的柱为橙色，下层没有柱的叉線为红色。可以隐藏楼层、调整顺序、拉开层间、改层高和 ΔX/ΔY，播放逐梁搭建；鼠标指向金物时分解，双击梁打开该梁的画面 |
+
+与旧版不同的地方：层高、楼层顺序、手动对位按工事保存在数据库（`ProjectViews3D` 表），全员看到的相同；有工事编辑权限才能修改。旧版保存在各自的电脑上。
+
 ## 开发运行
 
 开发环境用本机 SQL Server 的 `NewJwWeb_Dev` 库，连接串在 `src/Jw.Web/appsettings.Development.json`。启动时会自动迁移，并创建初始管理员 `admin`：
@@ -199,10 +243,9 @@ dotnet ef migrations add <名称> -p src/Jw.Infrastructure -s src/Jw.Web -o Pers
 
 ## 构建
 
-需要 Visual Studio 2022 或更高版本，并安装"C++ 桌面开发"和"C++ MFC"组件。dotnet CLI 编不了 .vcxproj，所以要先编译 native，再编译 .NET 工程。
+只需要 .NET 10 SDK。
 
 ```powershell
-./scripts/build-native.ps1
 dotnet build NewJwWeb.sln
 dotnet run --project tools/JwwSmokeTest -- "D:\code\jw\1伏図.jww"
 ```
@@ -211,6 +254,4 @@ dotnet run --project tools/JwwSmokeTest -- "D:\code\jw\1伏図.jww"
 
 - Windows Server x64
 - ASP.NET Core 10 Hosting Bundle
-- VC++ 2015-2022 x64 运行库（包含 MFC，JwwHelper 需要）
-- 应用输出目录里要有 `Ijwhost.dll`（编译 JwwHelper 时自动生成）
 - 详细步骤见 [deploy/IIS.md](deploy/IIS.md)（`scripts/publish.ps1` → `scripts/install-iis.ps1`）

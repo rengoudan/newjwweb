@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwCore
 {
@@ -43,5 +38,11 @@ namespace JwCore
         /// 2026年7月17日
         /// </summary>
         public bool IsMachining { get; set; }
+
+        /// <summary>
+        /// 2026年12月10日 一对孔（勝方の幅方向）の間隔 mm。連結（BR8）端点の孔で勝方が 200 のときだけ 156（±78）など、
+        /// それ以外の孔は従来どおり 56。
+        /// </summary>
+        public double PairPitch { get; set; } = 56;
     }
 }

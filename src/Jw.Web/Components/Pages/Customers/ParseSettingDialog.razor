@@ -52,6 +52,13 @@
                                              Variant="Variant.Outlined" Margin="Margin.Dense" Class="jw-setting-input" />
                         </div>
 
+                        <div class="jw-setting-label">@L["勝方 200mm 梁の隙間"]</div>
+                        <div class="jw-setting-row">
+                            <MudNumericField T="double" @bind-Value="_model.Gap200" For="() => _model.Gap200" Min="0" Max="100" Step="0.5"
+                                             Variant="Variant.Outlined" Margin="Margin.Dense" Class="jw-setting-input"
+                                             HelperText="@L["勝方が 200mm 梁のときの、勝方と敗方の隙間（mm、既定 5）"]" />
+                        </div>
+
                         <div class="jw-setting-label">@L["下階柱記号"]</div>
                         <div class="jw-setting-row">
                             <PenSelect Kind="PenSelect.PenKind.Color" @bind-Value="_model.DownPillarColor" Label="@L["線色"]" />

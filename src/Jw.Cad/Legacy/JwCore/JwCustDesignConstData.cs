@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwCore
 {
@@ -66,6 +61,11 @@ namespace JwCore
         /// 用来区分是否关东VPL 使用败方孔 不额外打孔 还是BR8使用胜方额外打孔
         /// </summary>
         public LianjieCompentType LianjieCompentType { get; set; }
+
+        /// <summary>
+        /// 2026年12月1日 勝方が 200mm 梁のときの勝方と敗方の隙間（mm）。既定は 100mm 勝方と同じ 5。
+        /// </summary>
+        public double Gap200 { get; set; } = 5;
 
         public long? JwCustomerDataId { get; set; }
         public virtual JwCustomerData? JwCustomerData { get; set; } = null!;

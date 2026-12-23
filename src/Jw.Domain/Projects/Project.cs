@@ -15,7 +15,10 @@ public class Project : AuditedEntity, IAuditable
     public Guid? CustomerId { get; set; }
     public Customer? Customer { get; set; }
 
-    /// <summary>计划层数，也是可导入图纸的层数上限。</summary>
+    /// <summary>「土台梁符号なし（確認済み）」。土台梁符号の登録もこの確認も無い工事は、図面を取り込めない。</summary>
+    public bool NoDodaiBeamCode { get; set; }
+
+    /// <summary>计划层数。可导入图纸的上限是层数 + 1（R 階など）。</summary>
     public int FloorQuantity { get; set; } = 1;
     /// <summary>已导入（解析）的层数。</summary>
     public int ParsedQuantity { get; set; }
@@ -37,10 +40,13 @@ public class Project : AuditedEntity, IAuditable
     public string? ImportBlockedReason()
     {
         if (FloorQuantity <= 0) return "この工事の階数が 0 のため、図面を取り込めません。階数を設定してください。";
-        if (ParsedQuantity >= FloorQuantity)
-            return $"階数 {FloorQuantity} 階分の図面がすべて取り込み済みです。取り込み直す場合は不要な階を削除するか、階数を変更してください。";
+        if (ParsedQuantity >= MaxImportableFloors)
+            return $"この工事は取り込み上限（階数 {FloorQuantity} 階 + 1 = {MaxImportableFloors} 枚）に達しています（取り込み済み {ParsedQuantity} 枚）。取り込み直す場合は不要な階を削除するか、階数を変更してください。";
         return null;
     }
+
+    /// <summary>取り込める図面の枚数の上限（階数 + 1）。旧版 MaxImportableFloors。</summary>
+    public int MaxImportableFloors => FloorQuantity <= 0 ? 0 : FloorQuantity + 1;
 
     /// <summary>层数不能少于已导入的层数，且至少 1 层。</summary>
     public int MinFloorQuantity => Math.Max(1, ParsedQuantity);

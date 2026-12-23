@@ -68,7 +68,8 @@ internal sealed class ParseJobRunner(IOptions<ParseOptionsConfig> options, ILogg
                         // 自動解析：推定・試行の過程を job.Log に、解析の手順を job.Steps に出しながら解析する
                         var outcome = AutoParser.Run(job.FilePath, job.FloorName, job.Options,
                             styles: job.StyleCandidates, customerId: job.CustomerId,
-                            onStep: job.ReportStep, onEvent: job.ReportAutoEvent, logger: logger);
+                            onStep: job.ReportStep, onEvent: job.ReportAutoEvent, logger: logger,
+                            hasCustomerSettings: job.HasCustomerSettings);
                         job.SetAutoResult(outcome.Summary, outcome.Warn, outcome.Fingerprint, outcome.Chosen, outcome.Trials);
                         result = outcome.Result;
                     }

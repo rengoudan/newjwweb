@@ -1,11 +1,6 @@
 using JwCore;
 using JwShapeCommon.Model;
 using JwwHelper;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -83,7 +78,7 @@ namespace JwShapeCommon
                 {
                     if (_beam.StartTelosType == KongzuType.G)
                     {
-                        xstartx = _beam.TopLeft.X + offsetX - 55 / Drawing.Scale;
+                        xstartx = _beam.TopLeft.X + offsetX - _beam.StartGOffset / Drawing.Scale; // 2026年12月1日 勝方の幅で決まる（100 → 55, 200 → 105）
                     }
                     if (_beam.StartTelosType == KongzuType.J)
                     {
@@ -94,7 +89,7 @@ namespace JwShapeCommon
                 {
                     if (_beam.EndTelosType == KongzuType.G)
                     {
-                        xendx = _beam.TopRight.X + offsetX + 55 / Drawing.Scale;
+                        xendx = _beam.TopRight.X + offsetX + _beam.EndGOffset / Drawing.Scale;
                     }
                     if (_beam.EndTelosType == KongzuType.J)
                     {

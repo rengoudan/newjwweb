@@ -33,6 +33,8 @@ public class Material : AuditedEntity, IAuditable
     public decimal UnitPrice { get; set; }
     /// <summary>数値パラメータ。</summary>
     public double NumParameter { get; set; }
+    /// <summary>梁の幅の区分（梁だけ。予算の作成時、解析した梁と同じ幅の型番だけを選択肢に出す）。未設定は 100 とみなす。</summary>
+    public BeamWidthClass? BeamWidth { get; set; }
     /// <summary>摘要。</summary>
     public string? Remark { get; set; }
 

@@ -62,6 +62,7 @@ public class Phase5Tests
         {
             Name = "A邸", SiteAddress = "東京", CustomerId = customer, FloorQuantity = 1,
         });
+        await sp.GetRequiredService<Jw.Application.Projects.DodaiBeamCodeService>().SaveAsync(project, null, noDodaiBeamCode: true);
         var svc = sp.GetRequiredService<FloorImportService>();
         await using var stream = File.OpenRead(TestHost.TestData("fuzu1.jww"));
         var up = await svc.UploadAsync(stream, "fuzu1.jww");
@@ -140,6 +141,59 @@ public class Phase5Tests
             Assert.Equal(Guid.Parse("11111111-1111-1111-1111-111111111111"), material.Id);
             Assert.Equal(1200m, material.UnitPrice);
             Assert.True(await db.AuditLogs.AnyAsync(a => a.Action == "LegacyImport"));
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Legacy_import_carries_over_the_columns_added_by_the_latest_winforms_version()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"jw-legacy-{Guid.NewGuid():N}.db");
+        CreateLegacyDb(path);
+        using (var c = new SqliteConnection($"Data Source={path}"))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = """
+                ALTER TABLE JwCustDesignConstDatas ADD COLUMN Gap200 REAL; UPDATE JwCustDesignConstDatas SET Gap200 = 8;
+                ALTER TABLE JwMaterialDatas ADD COLUMN BeamWidth INTEGER; UPDATE JwMaterialDatas SET BeamWidth = 200;
+                ALTER TABLE JwProjectMainDatas ADD COLUMN NoDodaiBeamCode INTEGER; UPDATE JwProjectMainDatas SET NoDodaiBeamCode = 1;
+                ALTER TABLE JwBeamDatas ADD COLUMN WidthType INTEGER; ALTER TABLE JwBeamDatas ADD COLUMN SectionWidth REAL; ALTER TABLE JwBeamDatas ADD COLUMN StartGOffset REAL;
+                ALTER TABLE JwBeamDatas ADD COLUMN CenterPoint POINT NOT NULL DEFAULT '';
+                UPDATE JwBeamDatas SET WidthType = 200, SectionWidth = 200, StartGOffset = 105 WHERE Id = 'b-1';
+                ALTER TABLE JwHoleDatas ADD COLUMN PairPitch REAL; UPDATE JwHoleDatas SET PairPitch = 156;
+                CREATE TABLE JwDodaiBeamCodeDatas (Id TEXT PRIMARY KEY, JwProjectMainDataId INTEGER, BeamCode TEXT, SortNo INTEGER, Remark TEXT, CreationTime TEXT);
+                INSERT INTO JwDodaiBeamCodeDatas VALUES ('d2', 1, 'B5C', 1, NULL, NULL), ('d1', 1, 'B12A', 0, NULL, NULL);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+        try
+        {
+            await using var host = await TestHost.CreateAsync();
+            await using var admin = await host.ScopeAsAdminAsync();
+            var importer = ActivatorUtilities.CreateInstance<LegacyImporter>(admin.ServiceProvider);
+            await using (var src = await LegacySource.OpenSqliteAsync(path))
+            {
+                Assert.Equal(2, (await importer.ImportAsync(src, new ImportOptions())).Counts["土台梁符号"]);
+                Assert.Empty(await importer.VerifyAsync(src));
+            }
+            await using var db = await host.RawDbAsync();
+            Assert.Equal(8, (await db.CustomerParseSettings.SingleAsync()).Gap200);
+            Assert.Equal(BeamWidthClass.W200, (await db.Materials.SingleAsync()).BeamWidth);
+            Assert.True((await db.Projects.SingleAsync()).NoDodaiBeamCode);
+            Assert.Equal(["B12A", "B5C"], await db.DodaiBeamCodes.OrderBy(d => d.SortNo).Select(d => d.BeamCode).ToListAsync());
+            var options = System.Text.Json.JsonSerializer.Deserialize<Jw.Cad.Parsing.ParseOptions>((await db.Floors.SingleAsync()).ParseOptionsJson!)!;
+            Assert.Equal(8, options.Gap200);
+            Assert.Equal(["B12A", "B5C"], options.DodaiBeamCodes);
+            var beams = await db.FloorBeams.InOrder().ToListAsync();
+            Assert.Equal((JwCore.BeamWidthType.W100, 100, 55), (beams[0].WidthType, beams[0].SectionWidth, beams[0].StartGOffset)); // NULL は既定値
+            Assert.Equal((JwCore.BeamWidthType.W200, 200, 105), (beams[1].WidthType, beams[1].SectionWidth, beams[1].StartGOffset));
+            Assert.All(beams, b => Assert.Null(b.CenterPoint)); // 空文字の POINT 列は値なし
+            Assert.Equal(156, (await db.FloorHoles.SingleAsync()).PairPitch);
         }
         finally
         {

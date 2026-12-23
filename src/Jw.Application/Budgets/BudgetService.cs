@@ -40,7 +40,8 @@ public sealed class BudgetLineInput
 /// <summary>予算作成で選べる梁の材料。</summary>
 public sealed record BeamMaterialOption(Guid Id, string Name);
 
-public sealed record BeamMaterialChoices(IReadOnlyList<BeamMaterialOption> Materials, Guid? DefaultId);
+/// <summary>工事に含まれる梁の幅 1 つ分の選択肢。Materials＝基礎データの同じ幅の梁材料、DefaultId＝初期選択。</summary>
+public sealed record BeamWidthChoice(BeamWidthClass Width, int BeamCount, double LengthMm, IReadOnlyList<BeamMaterialOption> Materials, Guid? DefaultId);
 
 /// <summary>见積書文件。</summary>
 public sealed record ExportedFile(string FileName, string ContentType, byte[] Content);
@@ -127,41 +128,60 @@ public sealed class BudgetService(
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>予算作成時に選ぶ梁の材料の候補と、初期選択（梁の分類の既定材料）。</summary>
-    public async Task<BeamMaterialChoices> GetBeamMaterialChoicesAsync(CancellationToken ct = default)
+    /// <summary>
+    /// 予算作成時に選ぶ梁の型番（旧版 SelectBeamModels）：工事の梁に含まれる幅ごとに 1 件、同じ幅の梁材料だけを候補にする
+    /// （幅が未設定の材料は 100 とみなす）。初期選択は前回選んだ型番、無ければ種類の既定の材料、それも無ければ先頭。
+    /// </summary>
+    public async Task<IReadOnlyList<BeamWidthChoice>> GetBeamMaterialChoicesAsync(Guid projectId, CancellationToken ct = default)
     {
         currentUser.Require(Permissions.Budget.Edit);
         await using var db = await dbFactory.CreateAsync(ct);
-        var materials = await db.Materials.AsNoTracking().Where(m => m.Kind == MaterialKind.Beam)
-            .OrderBy(m => m.Name).ThenBy(m => m.Spec)
-            .Select(m => new BeamMaterialOption(m.Id, m.Name + (m.Spec != null ? " " + m.Spec : ""))).ToListAsync(ct);
-        var defaultId = await db.MaterialCategories.AsNoTracking().Where(c => c.Kind == MaterialKind.Beam && c.DefaultMaterialId != null)
-            .Select(c => c.DefaultMaterialId).FirstOrDefaultAsync(ct);
-        return new BeamMaterialChoices(materials, defaultId ?? materials.FirstOrDefault()?.Id);
+        var floorKeys = await FloorKeysAsync(db, projectId, ct);
+        var beams = await db.FloorBeams.AsNoTracking().Where(b => floorKeys.Contains(b.JwProjectSubDataId))
+            .Select(b => new { b.WidthType, b.BeamXHId, b.Length }).ToListAsync(ct);
+        var materials = await db.Materials.AsNoTracking().Where(m => m.Kind == MaterialKind.Beam).OrderBy(m => m.Name).ThenBy(m => m.Spec).ToListAsync(ct);
+        var defaults = await db.MaterialCategories.AsNoTracking().Where(c => c.Kind == MaterialKind.Beam && c.DefaultMaterialId != null)
+            .Select(c => c.DefaultMaterialId!.Value).ToListAsync(ct);
+
+        return beams.GroupBy(b => (BeamWidthClass)b.WidthType).OrderBy(g => g.Key).Select(g =>
+        {
+            var list = materials.Where(m => (m.BeamWidth ?? BeamWidthClass.W100) == g.Key).ToList();
+            var previous = g.Select(b => b.BeamXHId).Distinct().ToList();
+            var initial = (previous.Count == 1 ? list.FirstOrDefault(m => m.Id.ToString() == previous[0]) : null)
+                          ?? list.FirstOrDefault(m => defaults.Contains(m.Id)) ?? list.FirstOrDefault();
+            return new BeamWidthChoice(g.Key, g.Count(), g.Sum(b => b.Length),
+                list.Select(m => new BeamMaterialOption(m.Id, m.Description + (string.IsNullOrEmpty(m.GeneralTitle) ? "" : $"（{m.GeneralTitle}）"))).ToList(),
+                initial?.Id);
+        }).ToList();
     }
+
+    private static async Task<List<string>> FloorKeysAsync(IAppDbContext db, Guid projectId, CancellationToken ct) =>
+        (await db.Floors.Where(f => f.ProjectId == projectId).Select(f => f.Id).ToListAsync(ct)).Select(id => id.ToString()).ToList();
 
     /// <summary>
     /// 図面の解析結果から予算明細を自動作成する（旧版 JwBudgePage.CreateBudge と同じ規則）：
     /// 金物は種別（B/BG）、柱は記号（TaggTitle）を材料の共通識別子と照合して個数を、
-    /// 梁は取り込み時に選んだ梁材料ごとに長さの合計（m）を数量にする。
+    /// 梁は幅（100／200）ごとに、選んだ型番で長さの合計（m）を数量にする（選んだ型番は梁に書き戻す）。
     /// 再作成すると前回の自動明細を置き換え、手入力の明細（カスタム予算）は残す。
     /// 旧版は材料が見つからないと途中で止まったが、新版は「識別失敗」明細（単価 0）として残し、材料を登録して再作成できるようにした。
     /// </summary>
-    public async Task<Guid> GenerateAsync(Guid projectId, Guid? beamMaterialId = null, CancellationToken ct = default)
+    public async Task<Guid> GenerateAsync(Guid projectId, IReadOnlyDictionary<BeamWidthClass, Guid>? beamMaterialIds = null, CancellationToken ct = default)
     {
         currentUser.Require(Permissions.Budget.Edit);
         await using var db = await dbFactory.CreateAsync(ct);
         var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == projectId, ct) ?? throw new NotFoundException("工事");
-        var floorKeys = (await db.Floors.Where(f => f.ProjectId == projectId).Select(f => f.Id).ToListAsync(ct)).Select(id => id.ToString()).ToList();
+        var floorKeys = await FloorKeysAsync(db, projectId, ct);
         if (floorKeys.Count == 0) throw new AppException("図面がまだ解析されていません。先に図面を取り込んでください。");
 
-        // 梁の材料は予算作成時に決める。指定があれば、この工事の全階の梁にその材料を設定してから集計する。
-        Domain.Materials.Material? beamMaterial = null;
-        if (beamMaterialId is { } bm)
+        // 梁の型番は予算作成時に幅ごとに決める。指定があれば、この工事の全階の同じ幅の梁に書き戻してから集計する。
+        var beamModels = new Dictionary<BeamWidthClass, Domain.Materials.Material>();
+        foreach (var (width, id) in beamMaterialIds ?? new Dictionary<BeamWidthClass, Guid>())
         {
-            beamMaterial = await db.Materials.AsNoTracking()
-                               .FirstOrDefaultAsync(m => m.Id == bm && m.Kind == MaterialKind.Beam, ct)
-                           ?? throw new AppException("選択した梁の材料が見つかりません。");
+            var m = await db.Materials.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.Kind == MaterialKind.Beam, ct)
+                    ?? throw new AppException("選択した梁の材料が見つかりません。");
+            if ((m.BeamWidth ?? BeamWidthClass.W100) != width)
+                throw new AppException($"材料「{m.Description}」は幅 {(int)width}mm の梁の型番ではありません。");
+            beamModels[width] = m;
         }
 
         var budget = await db.Budgets.Include(b => b.Lines).FirstOrDefaultAsync(b => b.ProjectId == projectId, ct);
@@ -198,17 +218,19 @@ public sealed class BudgetService(
             Add(g.Key, g.Count(), byTitle.GetValueOrDefault(g.Key), MaterialKind.Hardware, "個");
 
         var beams = await db.FloorBeams.Where(b => floorKeys.Contains(b.JwProjectSubDataId)).ToListAsync(ct);
-        if (beamMaterial is not null)
+        foreach (var b in beams)
         {
-            foreach (var b in beams)
-            {
-                b.BeamXHId = beamMaterial.Id.ToString();
-                b.BeamXHName = beamMaterial.GeneralTitle ?? "";
-            }
+            if (!beamModels.TryGetValue((BeamWidthClass)b.WidthType, out var m)) continue;
+            b.BeamXHId = m.Id.ToString();
+            b.BeamXHName = m.GeneralTitle ?? "";
         }
-        foreach (var g in beams.GroupBy(b => b.BeamXHId ?? ""))
-            Add(string.IsNullOrEmpty(g.Key) ? "梁（材料未指定）" : g.Key, Convert.ToDecimal(g.Sum(b => b.Length) / 1000),
-                byId.GetValueOrDefault(g.Key), MaterialKind.Beam, "m");
+        foreach (var g in beams.GroupBy(b => (BeamWidthClass)b.WidthType).OrderBy(g => g.Key))
+        {
+            // 今回選ばなかった幅は、前回選んだ型番（全部の梁が同じとき）を使う
+            var previous = g.Select(b => b.BeamXHId ?? "").Distinct().ToList();
+            var m = previous.Count == 1 ? byId.GetValueOrDefault(previous[0]) : null;
+            Add($"梁 {(int)g.Key}mm（材料未指定）", Convert.ToDecimal(g.Sum(b => b.Length) / 1000), m, MaterialKind.Beam, "m");
+        }
 
         var pillars = await db.FloorPillars.AsNoTracking().Where(p => floorKeys.Contains(p.JwProjectSubDataId) && p.TaggTitle != null && p.TaggTitle != "").ToListAsync(ct);
         foreach (var g in pillars.GroupBy(p => p.TaggTitle))

@@ -5,12 +5,11 @@
 @inject ProjectService Service
 @inject BudgetService Budgets
 @inject Jw.Application.Floors.FloorService Floors
+@inject DodaiBeamCodeService Dodai
 @inject IDialogService Dialogs
 @inject UiRunner Ui
 @inject ICurrentUser CurrentUser
 @inject NavigationManager Nav
-@inject Jw.Application.Floors.ExportService Exports
-@inject IJSRuntime JS
 
 <PageTitle>@(_project?.Name ?? L["工事"])</PageTitle>
 
@@ -47,6 +46,11 @@ else
                     <dt>@L["顧客"]</dt><dd>@(_project.CustomerName ?? "—")</dd>
                     <dt>@L["状態"]</dt><dd><ProjectStatusChip Status="_project.Status" /></dd>
                     <dt>@L["階数"]</dt><dd>@_project.ParsedQuantity / @_project.FloorQuantity @L["階（解析済み / 計画）"]</dd>
+                    <dt>@L["土台梁符号"]</dt>
+                    <dd>
+                        @(_dodai is null || !_dodai.CanImport ? L["未登録"] : _dodai.Codes.Count == 0 ? L["なし（確認済み）"] : string.Format(L["{0} 件"], _dodai.Codes.Count))
+                        <MudLink Class="ml-2" Typo="Typo.body2" OnClick="DodaiAsync">@L["登録・確認"]</MudLink>
+                    </dd>
                     <dt>@L["縮尺"]</dt><dd>@(_project.Scale ?? "—")</dd>
                     <dt>@L["登録"]</dt><dd>@TimeDisplay.Format(_project.CreatedAt) ・ @_project.CreatedByName</dd>
                     @if (_project.ModifiedAt is not null)
@@ -85,9 +89,13 @@ else
             <MudPaper Class="jw-card pa-5 mt-3" Elevation="0">
                 <MudText Typo="Typo.h6" Class="mb-3">@L["出力"]</MudText>
                 <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" StartIcon="@Icons.Material.Outlined.FolderZip"
-                           Disabled="@(_floors.Count == 0 || _exporting || !CurrentUser.HasPermission(Permissions.Projects.Export))"
-                           OnClick="ExportAllAsync">@L["一括出力（全階・zip）"]</MudButton>
-                <MudText Typo="Typo.caption" Color="Color.Secondary">@L["梁JW図・番付図（上下）・ブレース施工図・梁製造CSV をまとめて出力します。"]</MudText>
+                           Disabled="@(_floors.Count == 0 || !CurrentUser.HasPermission(Permissions.Projects.Export))"
+                           OnClick="() => ExportAsync(false)">@L["一括出力"]</MudButton>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@L["階と種類（梁JW図・番付図・ブレース施工図・金物伏図・梁製造CSV）を選んでまとめて出力します。"]</MudText>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true" Class="mt-2" StartIcon="@Icons.Material.Outlined.TableChart"
+                           Disabled="@(_floors.Count == 0 || !CurrentUser.HasPermission(Permissions.Projects.Export))"
+                           OnClick="() => ExportAsync(true)">@L["CSV出力"]</MudButton>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@L["梁製造CSV だけを出力します（複数の階を 1 つにまとめることもできます）。"]</MudText>
             </MudPaper>
         </MudItem>
 
@@ -96,10 +104,18 @@ else
                 <div class="d-flex align-center mb-3">
                     <MudText Typo="Typo.h6">@L["階"]</MudText>
                     <MudSpacer />
+                    @if (_floors.Count > 0)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Class="mr-2" StartIcon="@Icons.Material.Outlined.ViewInAr" Href="@($"/projects/{Id}/3d")">@L["3D 表示（建物全体）"]</MudButton>
+                    }
+                    @if (_floors.Count > 0 && CurrentUser.HasPermission(Permissions.Projects.Edit))
+                    {
+                        <MudButton Variant="Variant.Text" Class="mr-2" StartIcon="@Icons.Material.Outlined.FormatListNumbered" OnClick="RenumberAsync">@L["梁番号の一括付け直し"]</MudButton>
+                    }
                     @if (CurrentUser.HasPermission(Permissions.Projects.Import))
                     {
                         <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.UploadFile"
-                                   Disabled="@(_project.ParsedQuantity >= _project.FloorQuantity)" OnClick="ImportAsync">@L["図面を取り込む"]</MudButton>
+                                   Disabled="@(_project.ParsedQuantity > _project.FloorQuantity)" OnClick="ImportAsync">@L["図面を取り込む"]</MudButton>
                     }
                 </div>
                 <div class="jw-floor-grid">
@@ -110,6 +126,7 @@ else
                             <div>
                                 <div class="jw-floor-name">@f.Name</div>
                                 <div class="jw-sub">@string.Format(L["梁 {0}・柱 {1}"], f.BeamCount, f.PillarCount)</div>
+                                <div class="jw-sub" title="@($"200×100 {Meters(f.BeamLength.W100)} m・200×200 {Meters(f.BeamLength.W200)} m")">@string.Format(L["梁全長 {0} m"], Meters(f.BeamLength.Total))</div>
                                 @if (f.Check.NeedsCheck)
                                 {
                                     <div class="jw-floor-reason">@L["要確認"]：@f.Check.Reason</div>
@@ -141,7 +158,16 @@ else
                     <div class="jw-stat"><span>@L["単柱"]</span><b>@_project.SinglePillarCount</b></div>
                     <div class="jw-stat"><span>@L["B金物"]</span><b>@_project.BCount</b></div>
                     <div class="jw-stat"><span>@L["BG金物"]</span><b>@_project.BGCount</b></div>
+                    <div class="jw-stat"><span>@L["梁全長(m)"]</span><b>@Meters(_floors.Sum(f => f.BeamLength.Total))</b></div>
                 </div>
+                @if (_floors.Count > 0)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">
+                        @string.Format(L["梁全長の内訳：200×100 {0} m・200×200 {1} m"], Meters(_floors.Sum(f => f.BeamLength.W100)), Meters(_floors.Sum(f => f.BeamLength.W200)))
+                    </MudText>
+                    <MudButton Class="mt-2" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.TableRows"
+                               Href="@($"/projects/{Id}/beams")">@L["梁統計"]</MudButton>
+                }
             </MudPaper>
         </MudItem>
     </MudGrid>
@@ -152,8 +178,11 @@ else
 
     private ProjectListItem? _project;
     private Guid? _budgetId;
+    private DodaiStatus? _dodai;
     private IReadOnlyList<Jw.Application.Floors.FloorListItem> _floors = [];
     private List<BreadcrumbItem> _crumbs = [];
+
+    private static string Meters(double mm) => (mm / 1000).ToString("#,0.00");
 
     protected override Task OnParametersSetAsync() => LoadAsync();
 
@@ -163,6 +192,7 @@ else
         {
             _project = await Service.GetAsync(Id);
             _floors = await Floors.ListAsync(Id);
+            _dodai = await Dodai.GetAsync(Id);
             if (CurrentUser.HasPermission(Permissions.Budget.View)) _budgetId = await Budgets.FindByProjectAsync(Id);
         });
         if (!ok) { Nav.NavigateTo("/projects"); return; }
@@ -179,8 +209,33 @@ else
         if (await ProjectDialog.ConfirmDeleteAsync(Dialogs, L, Ui, Service, _project!)) Nav.NavigateTo("/projects");
     }
 
+    private async Task DodaiAsync()
+    {
+        if (await DodaiBeamCodeDialog.ShowAsync(Dialogs, L, Id)) await LoadAsync();
+    }
+
+    /// <summary>工事全体の梁番号を、今の土台梁符号と解析時の規則で付け直す。</summary>
+    private async Task RenumberAsync()
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync(L["梁番号の一括付け直し"],
+            L["全階の梁番号を、土台梁符号と解析時の規則で付け直します。手で直した梁番号も規則どおりに戻ります。よろしいですか？"],
+            yesText: L["付け直す"], cancelText: L["キャンセル"]);
+        if (ok != true) return;
+        await DodaiBeamCodeDialog.RenumberAsync(Ui, Dodai, L, Id);
+        await LoadAsync();
+    }
+
     private async Task ImportAsync()
     {
+        // 建方図面を取り込む前に、土台梁符号の登録（または「なし」の確認）を済ませてもらう
+        if (_dodai is not { CanImport: true })
+        {
+            var yes = await Dialogs.ShowMessageBoxAsync(L["土台梁符号が未登録です"],
+                L["建方図面を取り込む前に、土台梁符号を登録してください。登録画面を開きますか？"], yesText: L["開く"], cancelText: L["キャンセル"]);
+            if (yes != true || !await DodaiBeamCodeDialog.ShowAsync(Dialogs, L, Id)) return;
+            await LoadAsync();
+            if (_dodai is not { CanImport: true }) return;
+        }
         var parameters = new DialogParameters<ImportDialog> { { x => x.ProjectId, Id } };
         var dialog = await Dialogs.ShowAsync<ImportDialog>(L["図面を取り込む"], parameters,
             new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
@@ -188,8 +243,6 @@ else
         if (result is { Canceled: false, Data: Guid floorId }) Nav.NavigateTo($"/floors/{floorId}");
         else await LoadAsync();
     }
-
-    private bool _exporting;
 
     private async Task GenerateBudgetAsync()
     {
@@ -199,36 +252,30 @@ else
                 yesText: L["再作成する"], cancelText: L["キャンセル"]);
             if (ok != true) return;
         }
-        // 梁の材料は予算作成時に選ぶ（取り込み時には決めない）
-        BeamMaterialChoices? choices = null;
-        if (!await Ui.RunAsync(async () => choices = await Budgets.GetBeamMaterialChoicesAsync())) return;
-        var parameters = new DialogParameters<GenerateBudgetDialog>
-        {
-            { x => x.Materials, choices!.Materials },
-            { x => x.DefaultId, choices.DefaultId },
-        };
+        // 梁の型番は予算作成時に、梁の幅ごとに選ぶ（取り込み時には決めない）
+        IReadOnlyList<BeamWidthChoice> choices = [];
+        if (!await Ui.RunAsync(async () => choices = await Budgets.GetBeamMaterialChoicesAsync(Id))) return;
+        var parameters = new DialogParameters<GenerateBudgetDialog> { { x => x.Choices, choices } };
         var dialog = await Dialogs.ShowAsync<GenerateBudgetDialog>(L["予算を作成"], parameters,
             new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
         var result = await dialog.Result;
         if (result is null || result.Canceled) return;
-        var beamMaterialId = result.Data as Guid?;
+        var models = result.Data as Dictionary<Jw.Domain.Common.BeamWidthClass, Guid>;
 
         Guid id = default;
-        if (await Ui.RunAsync(async () => id = await Budgets.GenerateAsync(Id, beamMaterialId), L["予算を作成しました。"]))
+        if (await Ui.RunAsync(async () => id = await Budgets.GenerateAsync(Id, models), L["予算を作成しました。"]))
             Nav.NavigateTo($"/budgets/{id}");
     }
 
-    private async Task ExportAllAsync()
+    private async Task ExportAsync(bool csvOnly)
     {
-        _exporting = true;
-        Jw.Application.Budgets.ExportedFile? file = null;
-        if (await Ui.RunAsync(async () => file = await Exports.ExportProjectAsync(Id), L["出力しました。"]))
+        var parameters = new DialogParameters<ProjectExportDialog>
         {
-            using var stream = new MemoryStream(file!.Content);
-            using var streamRef = new DotNetStreamReference(stream);
-            await JS.InvokeVoidAsync("jwDownload", file.FileName, streamRef);
-        }
-        _exporting = false;
+            { x => x.ProjectId, Id }, { x => x.Floors, _floors }, { x => x.CsvOnly, csvOnly },
+        };
+        var dialog = await Dialogs.ShowAsync<ProjectExportDialog>(csvOnly ? L["CSV出力"] : L["一括出力"], parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        if (await dialog.Result is { Canceled: false }) await LoadAsync();
     }
 
     private async Task CreateBudgetAsync()

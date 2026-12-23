@@ -26,7 +26,7 @@ public class Phase4Tests
         PillarRecognition = JwCore.PillarDrawingMethod.Shape, SplitRecognition = JwCore.PillarDrawingMethod.Shape,
     };
 
-    private static async Task<(Guid project, Guid floor)> ImportAsync(IServiceProvider sp, string file = "fuzu1.jww", Guid? beamMaterial = null)
+    private static async Task<(Guid project, Guid floor)> ImportAsync(IServiceProvider sp, string file = "fuzu1.jww")
     {
         var customer = await sp.GetRequiredService<CustomerService>().SaveAsync(new CustomerInput { CompanyName = "テスト建設" });
         await sp.GetRequiredService<CustomerParseSettingService>().SaveAsync(new ParseSettingInput
@@ -39,12 +39,13 @@ public class Phase4Tests
         {
             Name = "A邸", SiteAddress = "東京", CustomerId = customer, FloorQuantity = 2,
         });
+        await sp.GetRequiredService<DodaiBeamCodeService>().SaveAsync(project, null, noDodaiBeamCode: true);
         var svc = sp.GetRequiredService<FloorImportService>();
         await using var stream = File.OpenRead(TestHost.TestData(file));
         var up = await svc.UploadAsync(stream, file);
         var jobId = await svc.StartAsync(new ImportInput
         {
-            ProjectId = project, FileId = up.Id, FloorName = "1階", ExcludeDegenerateRectangles = false, BeamMaterialId = beamMaterial,
+            ProjectId = project, FileId = up.Id, FloorName = "1階", ExcludeDegenerateRectangles = false,
         });
         for (var i = 0; i < 600 && svc.GetJob(jobId).Status is ParseJobStatus.Queued or ParseJobStatus.Running; i++) await Task.Delay(100);
         return (project, await svc.SaveAsync(jobId));
@@ -55,11 +56,8 @@ public class Phase4Tests
         var path = Path.GetTempFileName();
         File.WriteAllBytes(path, content);
         var list = new List<string>();
-        lock (JwwNative.Sync)
-        {
-            using var r = new JwwHelper.JwwReader();
-            r.Read(path, rd => { foreach (var d in rd.DataList) list.Add(d.ToString()); });
-        }
+        using var r = new JwwHelper.JwwReader();
+        r.Read(path, rd => { foreach (var d in rd.DataList) list.Add(d.ToString()); });
         File.Delete(path);
         return list;
     }
@@ -113,7 +111,9 @@ public class Phase4Tests
         Assert.Equal("1階-3015-2.csv", csv.FileName);
         Assert.Equal(1, Assert.Single(await sp.GetRequiredService<FloorService>().ListAsync(projectId)).ExportCount);
 
-        var zip = await exports.ExportProjectAsync(projectId);
+        var result = await exports.ExportProjectAsync(projectId, new ProjectExportRequest(Enum.GetValues<FloorExportKind>(), [floorId]));
+        Assert.Equal(0, result.Failed);
+        var zip = result.File!;
         var names = new ZipArchive(new MemoryStream(zip.Content)).Entries.Select(e => e.FullName).ToList();
         Assert.Contains("1階/1階 上F孔伏図.jww", names);
         Assert.Contains("1階/1階 下F孔伏図.jww", names);
@@ -154,10 +154,10 @@ public class Phase4Tests
         var beamMat = await materials.SaveMaterialAsync(new MaterialInput { CategoryId = beamCat, Name = "H形鋼", Spec = "200x100", UnitName = "m", UnitPrice = 1000 });
         var hwCat = await materials.SaveCategoryAsync(new CategoryInput { Name = "金物", Kind = MaterialKind.Hardware });
         await materials.SaveMaterialAsync(new MaterialInput { CategoryId = hwCat, Name = "B金物", GeneralTitle = "B", UnitName = "個", UnitPrice = 300 });
-        var (projectId, floorId) = await ImportAsync(sp, beamMaterial: beamMat);
+        var (projectId, floorId) = await ImportAsync(sp);
 
         var budgets = sp.GetRequiredService<BudgetService>();
-        var budgetId = await budgets.GenerateAsync(projectId);
+        var budgetId = await budgets.GenerateAsync(projectId, new Dictionary<BeamWidthClass, Guid> { [BeamWidthClass.W100] = beamMat });
         var detail = await budgets.GetAsync(budgetId);
 
         var wb = await sp.GetRequiredService<FloorService>().GetWorkbenchAsync(floorId);
@@ -190,11 +190,12 @@ public class Phase4Tests
         var (projectId, floorId) = await ImportAsync(sp);
 
         var budgets = sp.GetRequiredService<BudgetService>();
-        var choices = await budgets.GetBeamMaterialChoicesAsync();
-        Assert.Contains(choices.Materials, m => m.Id == beamMat);
-        Assert.Equal(beamMat, choices.DefaultId);
+        var choice = Assert.Single(await budgets.GetBeamMaterialChoicesAsync(projectId));
+        Assert.Equal(BeamWidthClass.W100, choice.Width);
+        Assert.Contains(choice.Materials, m => m.Id == beamMat);
+        Assert.Equal(beamMat, choice.DefaultId);
 
-        var budgetId = await budgets.GenerateAsync(projectId, beamMat);
+        var budgetId = await budgets.GenerateAsync(projectId, new Dictionary<BeamWidthClass, Guid> { [choice.Width] = beamMat });
         var detail = await budgets.GetAsync(budgetId);
         var beamLine = detail.Lines.Single(l => l.Kind == MaterialKind.Beam);
         Assert.Equal(BudgetLineSource.Auto, beamLine.Source);

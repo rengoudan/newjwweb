@@ -35,6 +35,9 @@ public sealed class ParseSettingInput
     [Range(0, 10000, ErrorMessage = "0 以上の数値を入力してください。")]
     public double NearSplitMax { get; set; } = 1;
 
+    [Range(0, 100, ErrorMessage = "0～100 mm で入力してください。")]
+    public double Gap200 { get; set; } = 5;
+
     public int DownPillarColor { get; set; } = CustomerParseSetting.Unset;
     public int BraceColor { get; set; } = CustomerParseSetting.Unset;
     public BraceOrigin BraceOrigin { get; set; }
@@ -58,7 +61,7 @@ public sealed class CustomerParseSettingService(IAppDbContextFactory dbFactory, 
             PillarColor = s.PillarColor, PillarPenStyle = s.PillarPenStyle, PillarRecognition = s.PillarRecognition,
             SplitColor = s.SplitColor, SplitPenStyle = s.SplitPenStyle, SplitRecognition = s.SplitRecognition,
             NearSplitMax = s.NearSplitMax, DownPillarColor = s.DownPillarColor, BraceColor = s.BraceColor,
-            BraceOrigin = s.BraceOrigin, BraceComponent = s.BraceComponent,
+            BraceOrigin = s.BraceOrigin, BraceComponent = s.BraceComponent, Gap200 = s.Gap200,
         };
     }
 
@@ -93,6 +96,7 @@ public sealed class CustomerParseSettingService(IAppDbContextFactory dbFactory, 
         s.BraceColor = input.BraceColor;
         s.BraceOrigin = input.BraceOrigin;
         s.BraceComponent = input.BraceComponent;
+        s.Gap200 = input.Gap200;
 
         try { await db.SaveChangesAsync(ct); }
         catch (DbUpdateConcurrencyException) { throw new ConcurrencyConflictException(); }

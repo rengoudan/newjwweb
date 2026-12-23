@@ -1,13 +1,7 @@
-using JwShapeCommon.Compat; // 旧版 using Sunny.UI 带来的 First()/Last() 语义，见 SunnyCollectionsCompat
 using JwCore;
 using JwShapeCommon.Model;
 using JwwHelper;
-using System;
-using System.Collections.Generic;
 using System.Drawing;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -212,7 +206,7 @@ namespace JwShapeCommon
                         }
                         else
                         {
-                            double zb = prex + (m.HasError ? m.PreCenterCorrect : m.PreCenterDistance);
+                            double zb = MarkX(m);
 
                             prex = zb;
                             drawfzline((float)prex, (float)_jiangeY);
@@ -605,6 +599,12 @@ namespace JwShapeCommon
             XXLength = Math.Round(XXLength, 2);
             //XXLength = Math.Round(_beam.jwBeamMarks.Sum(t => t.PreCenterDistance), 2);
             var xmark = _beam.jwBeamMarks.Find(t => t.IsCenterStart);
+            // 2026年12月1日 芯距离按芯起点・芯终点的实际坐标（原来是各段按 0.1 取整后的累加，与孔位置有偏差）
+            var xendmark = _beam.jwBeamMarks.Find(t => t.IsCenterEnd);
+            if (xmark != null && xendmark != null)
+            {
+                XXLength = Math.Round(xendmark.Coordinate - xmark.Coordinate, 2);
+            }
             if (xmark != null)
             {
                 CanDraw = true;
@@ -620,8 +620,9 @@ namespace JwShapeCommon
                 if (_beam.StartTelosType == KongzuType.G)
                 {
 
-                    BLength = BLength - 55 / Drawing.Scale;
-                    startx = this.xstartx + 55 / Drawing.Scale;
+                    // 2026年12月1日 G 端の距離は勝方の幅で決まる（100 → 55, 200 → 105）
+                    BLength = BLength - _beam.StartGOffset / Drawing.Scale;
+                    startx = this.xstartx + _beam.StartGOffset / Drawing.Scale;
                 }
                 if (_beam.StartTelosType == KongzuType.J)
                 {
@@ -635,8 +636,8 @@ namespace JwShapeCommon
                 }
                 if (_beam.EndTelosType == KongzuType.G)
                 {
-                    BLength = BLength - 55 / Drawing.Scale;
-                    endx = this.xendx - 55 / Drawing.Scale;
+                    BLength = BLength - _beam.EndGOffset / Drawing.Scale;
+                    endx = this.xendx - _beam.EndGOffset / Drawing.Scale;
                 }
                 if (_beam.EndTelosType == KongzuType.J)
                 {
@@ -667,12 +668,6 @@ namespace JwShapeCommon
         public List<JwwSunpou> Biaozhu = new List<JwwSunpou>();
 
         private double offsetX = 0;
-        private double offsetY = 0;
-        private double offsetMsg = 0;
-
-        private double centerHeight = 0;
-
-        private double jianju = 0;
 
         /// <summary>
         /// 头心的x坐标
@@ -787,10 +782,6 @@ namespace JwShapeCommon
 
                         sx = (float)prex;
                         iadd = true;
-                        if (m.HasAppend)
-                        {
-                            jwdrawhole(m.AppendHole, m.IsBias, true);
-                        }
                         drawfzline(sx, (float)_jiangeY);
 
                         drawline((float)startx, sx, (float)(2 * _jiangeY + 2));
@@ -799,10 +790,6 @@ namespace JwShapeCommon
                     else if (m.IsCenterEnd)
                     {
                         drawline(sx, (float)XXLength, (float)(2 * _jiangeY + 2));
-                        if (m.HasAppend)
-                        {
-                            jwdrawhole(m.AppendHole, m.IsBias, false, true);
-                        }
                         drawfzline((float)XXLength, (float)_jiangeY);
 
                         drawline((float)endx, (float)XXLength, (float)(2 * _jiangeY + 2));
@@ -810,7 +797,9 @@ namespace JwShapeCommon
                     }
                     else
                     {
-                        double zb = prex + (m.HasError ? m.PreCenterCorrect : m.PreCenterDistance);
+                        // 2026年12月1日 原来累加按 0.1 图面单位取整的 PreCenterDistance（1/100 时 = 10mm），越往后偏差越大。
+                        // 改为以芯起点为 0 的实际坐标（与 CSV 相同，精确到 1mm）
+                        double zb = MarkX(m);
 
                         prex = zb;
                         drawfzline((float)prex, (float)_jiangeY);
@@ -826,12 +815,15 @@ namespace JwShapeCommon
                             iadd = true;
                             sx = (float)prex;
                         }
-                        jwdrawhole(m.AppendHole, m.IsBias, false, false, zb);
-
                     }
 
                 }
             }
+
+            // 2026年12月1日 孔改为按加工点位（JwHoleMachinings，与 CSV・3D 同一数据）绘制。
+            // 原来按孔组标记 + 连结标志（HasPreLinkHole/HasBhLinkHole）各画一次：连结孔被画成两列且重复、
+            // 与 B 端等重合的孔组重复画圆、连结孔移位（K 柱）后标志位置不对。
+            drawMachiningHoles();
 
             showprexindistance(prex, XXLength);
             showxx();
@@ -843,250 +835,39 @@ namespace JwShapeCommon
             Datas.AddRange(this.Mojis);
         }
 
-        private void jwdrawhole(JwHole h, bool isbis, bool istart = false, bool isend = false,double pre=0)
+        /// <summary>
+        /// 2026年12月1日 标记点在图上的 x（芯起点为 0），按实际坐标计算，与 CSV 一样精确到 0.01 图面单位
+        /// </summary>
+        private double MarkX(JwBeamMarkPoint m) => Math.Round(m.Coordinate + offsetX, 2);
+
+        /// <summary>
+        /// 2026年12月1日 按加工点位绘制孔（与 CSV 的 右面穴/上面穴/左面穴 一一对应）：
+        /// HasRight（右面）= 上翼缘、HasTop（上面）= 腹板、HasLeft（左面）= 下翼缘；每个点位为该面上下（间距 56）两个孔。
+        /// </summary>
+        private void drawMachiningHoles()
         {
-
-            double tpy = _jiangeY + 2;
-
-            double cpy = 0;
-
-            double bpy = -_jiangeY - 2;
-
-            double tcy = tpy - 0.5;
-
-            double ccy = 0 - 1;
-
-            double bcy = bpy - 0.5;
+            double tcy = _jiangeY + 2 - 0.5;
+            double ccy = -1;
+            double bcy = -_jiangeY - 2 - 0.5;
             double halfbj = JwConstants.Kongjing / (2 * Drawing.Scale);
-            double kzhijing = Drawing.Export.HoleDiameter / Drawing.Scale;
-            double locationx = Math.Round(h.Location.X, 6) + offsetX;
-            var sz = new SizeF((float)kzhijing, (float)kzhijing);
-            if (istart)
+            var drawn = new HashSet<(double, double)>();
+            void Column(double x, double y, double half)
             {
-                if (_beam.StartTelosType == KongzuType.B)
+                foreach (var cy in new[] { y + half, y - half })
                 {
-                    if (isbis)
-                    {
-                        double hx = -halfbj;
-                        createhole(hx, tcy+ halfbj);
-                        createhole(hx, tcy- halfbj);
-
-                        createhole(hx, ccy+ halfbj);
-                        createhole(hx, ccy- halfbj);
-
-                        createhole(hx, bcy+ halfbj);
-                        createhole(hx, bcy - halfbj);
-                    }
-                    else
-                    {
-                        double hx =  - halfbj;
-                        double hyx =  halfbj;
-                        createhole(hx, tcy + halfbj);
-                        createhole(hx, tcy - halfbj);
-                        createhole(hx, ccy + halfbj);
-                        createhole(hx, ccy- halfbj);
-                        createhole(hx, bcy + halfbj);
-                        createhole(hx, bcy- halfbj);
-
-                        createhole(hyx,tcy + halfbj);
-                        createhole(hyx,tcy - halfbj);
-                        createhole(hyx,ccy + halfbj);
-                        createhole(hyx,ccy- halfbj);
-                        createhole(hyx,bcy + halfbj);
-                        createhole(hyx,bcy - halfbj);
-                    }
-                    if (h.HasBhLinkHole)
-                    {
-                        double hx = -halfbj + JwConstants.Kongjing / Drawing.Scale;
-                        createhole(hx, bcy - halfbj);
-                        createhole(hx, bcy + halfbj);
-                    }
-                }
-                else if (_beam.StartTelosType == KongzuType.G)
-                {
-                    var hx = (float)(90 / Drawing.Scale);
-                    //var thx = (float)((90+56) / Drawing.Scale);
-                  
-                    var tbx = hx;
-                    if (_beam.BaiFangGTBDistance == BaiFangGTBDistanceType.A29)
-                    {
-                        tbx=tbx-(float)(6/Drawing.Scale);
-                    }
-                    var bchx = tbx + (float)(56 / Drawing.Scale);
-                    createhole(tbx, tcy + halfbj);
-                    createhole(tbx, tcy - halfbj);
-                    createhole(bchx, tcy + halfbj);
-                    createhole(bchx, tcy - halfbj);
-                    createhole(hx,ccy + halfbj);
-                    createhole(hx,ccy - halfbj);
-                    createhole(tbx, bcy + halfbj);
-                    createhole(tbx, bcy - halfbj);
-                    createhole(bchx, bcy + halfbj);
-                    createhole(bchx, bcy - halfbj);
-                    if (h.HasBhLinkHole)
-                    {
-                        double hxf = hx + JwConstants.Kongjing / Drawing.Scale;
-                        createhole(hxf, bcy - halfbj);
-                        createhole(hxf, bcy + halfbj);
-                    }
-                }
-                else
-                {
-                    var hx = (float)(28 / Drawing.Scale);
-                    createhole(hx, tcy + halfbj);
-                    createhole(hx, tcy - halfbj);
-                    createhole(hx, ccy + halfbj);
-                    createhole(hx, ccy - halfbj);
-                    createhole(hx, bcy + halfbj);
-                    createhole(hx, bcy - halfbj);
-                    if (h.HasBhLinkHole)
-                    {
-                        double hxf = hx + JwConstants.Kongjing / Drawing.Scale;
-                        createhole(hxf, bcy - halfbj);
-                        createhole(hxf, bcy + halfbj);
-                    }
-
-                }
-
-
-                //else
-                //{
-                //    var hx = (float)(locationx);
-                //    _createsinglehole(hx, (float)tcy);
-                //    _createsinglehole(hx, (float)tcy, true);
-                //    _createsinglehole(hx, (float)ccy);
-                //    _createsinglehole(hx, (float)ccy, true);
-                //    _createsinglehole(hx, (float)bcy);
-                //    _createsinglehole(hx, (float)bcy, true);
-
-                //}
-            }
-            else if (isend)
-            {
-                double endzb = XXLength;
-                if (_beam.EndTelosType == KongzuType.B)
-                {
-                    if (isbis)
-                    {
-                        //double endzb = XXLength;
-                        var hx = (float)(endzb + halfbj);
-                        createhole(hx, tcy + halfbj);
-                        createhole(hx, tcy- halfbj);
-                        createhole(hx, ccy + halfbj);
-                        createhole(hx, ccy - halfbj);
-                        createhole(hx, bcy + halfbj);
-                        createhole(hx, bcy - halfbj);
-                    }
-                    else
-                    {
-                        var hx = (float)(endzb - halfbj);
-                        var hyx = (float)(endzb + halfbj);
-                        createhole(hx, tcy + halfbj);
-                        createhole(hx, tcy - halfbj);
-                        createhole(hx, ccy + halfbj);
-                        createhole(hx, ccy - halfbj);
-                        createhole(hx, bcy + halfbj);
-                        createhole(hx, bcy - halfbj);
-                        
-                        createhole(hyx,tcy + halfbj);
-                        createhole(hyx,tcy - halfbj);
-                        createhole(hyx,ccy + halfbj);
-                        createhole(hyx,ccy - halfbj);
-                        createhole(hyx,bcy + halfbj);
-                        createhole(hyx,bcy - halfbj);
-                        if (h.HasPreLinkHole)
-                        {
-                            double hxf = hx - JwConstants.Kongjing / Drawing.Scale;
-                            createhole(hxf, bcy - halfbj);
-                            createhole(hxf, bcy + halfbj);
-                        }
-                    }
-                }
-                else if (_beam.EndTelosType == KongzuType.G)
-                {
-                    var hx = (float)(endzb - 90 / Drawing.Scale);
-                    //var bchx = hx - (float)(56 / Drawing.Scale);
-                    var tbx = hx;
-                    if (_beam.BaiFangGTBDistance == BaiFangGTBDistanceType.A29)
-                    {
-                        tbx = tbx + (float)(6 / Drawing.Scale);
-                    }
-                    var bchx = tbx - (float)(56 / Drawing.Scale);
-                    createhole(tbx, tcy + halfbj);
-                    createhole(tbx, tcy - halfbj);
-                    createhole(bchx, tcy + halfbj);
-                    createhole(bchx, tcy - halfbj);
-                    createhole(hx, ccy + halfbj);
-                    createhole(hx, ccy - halfbj);
-                    createhole(tbx, bcy + halfbj);
-                    createhole(tbx, bcy - halfbj);
-                    createhole(bchx, bcy + halfbj);
-                    createhole(bchx, bcy - halfbj);
-                    if (h.HasPreLinkHole)
-                    {
-                        double hxf = hx - JwConstants.Kongjing / Drawing.Scale;
-                        createhole(hxf, bcy - halfbj);
-                        createhole(hxf, bcy + halfbj);
-                    }
-                }
-                else
-                {
-                    var hx = (float)(endzb - 28 / Drawing.Scale);
-                    createhole(hx, tcy + halfbj);
-                    createhole(hx, tcy - halfbj);
-                    createhole(hx, ccy + halfbj);
-                    createhole(hx, ccy - halfbj);
-                    createhole(hx, bcy + halfbj);
-                    createhole(hx, bcy - halfbj);
-                    if (h.HasPreLinkHole)
-                    {
-                        double hxf = hx - JwConstants.Kongjing / Drawing.Scale;
-                        createhole(hxf, bcy - halfbj);
-                        createhole(hxf, bcy + halfbj);
-                    }
+                    if (drawn.Add((Math.Round(x, 4), Math.Round(cy, 4)))) createhole(x, cy);
                 }
             }
-            else
+            foreach (var mc in _beam.JwHoleMachinings.OrderBy(t => t.RealLocation))
             {
-                var chx = (float)(pre - halfbj);
-                var chyx = (float)(pre + halfbj);
-                if (h.HasTop)
-                {
-                    createhole(chx, tcy+halfbj);
-                    createhole(chx, tcy-halfbj);
-                    createhole(chyx,tcy + halfbj);
-                    createhole(chyx,tcy - halfbj);
-                }
-                if (h.HasCenter)
-                {
-                    createhole(chx, ccy+halfbj);
-                    createhole(chx, ccy-halfbj);
-                    createhole(chyx, ccy + halfbj);
-                    createhole(chyx, ccy - halfbj);
-                }
-                if (h.HasBottom)
-                {
-                    createhole(chx, bcy + halfbj);
-                    createhole(chx, bcy - halfbj);
-                    createhole(chyx, bcy + halfbj);
-                    createhole(chyx, bcy - halfbj);
-                }
-                if (h.HasPreLinkHole)
-                {
-                    double hxf = chx - JwConstants.Kongjing / Drawing.Scale;
-                    double hxf1 = chyx - JwConstants.Kongjing / Drawing.Scale;
-                    createhole(hxf, bcy - halfbj);
-                    createhole(hxf, bcy + halfbj);
-                }
-                if (h.HasBhLinkHole)
-                {
-                    double hxf1 = chyx + JwConstants.Kongjing / Drawing.Scale;
-                    createhole(hxf1, bcy - halfbj);
-                    createhole(hxf1, bcy + halfbj);
-                }
+                double x = Math.Round(mc.RealLocation + offsetX, 2);
+                // 2026年12月10日 200 胜方的连结端点孔：翼缘上的一对孔按 PairPitch（默认 ±78）
+                double flangeHalf = mc.HasCustomPitch ? mc.PairPitch / (2 * Drawing.Scale) : halfbj;
+                if (mc.HasRight) Column(x, tcy, flangeHalf);
+                if (mc.HasTop) Column(x, ccy, halfbj);
+                if (mc.HasLeft) Column(x, bcy, flangeHalf);
             }
         }
-
 
         private void fuzhuxian(double x)
         {
@@ -1101,42 +882,6 @@ namespace JwShapeCommon
         }
 
 
-        private void CreateMsgAndHole(double offsetx, double offsety, double msgy, KongzuSuoshuMian mian)
-        {
-            List<JwHole> hole = new List<JwHole>();
-            if (mian == KongzuSuoshuMian.Top)
-            {
-                hole = _beam.Holes.Where(t => t.HasTop).OrderBy(t => t.Location.X).ToList();
-            }
-            if (mian == KongzuSuoshuMian.Center)
-            {
-                hole = _beam.Holes.Where(t => t.HasCenter).OrderBy(t => t.Location.X).ToList();
-            }
-            if (mian == KongzuSuoshuMian.Bottom)
-            {
-                hole = _beam.Holes.Where(t => t.HasBottom).OrderBy(t => t.Location.X).ToList();
-            }
-            var xs = hole.Select(t => t.Location.X + offsetx).ToList();
-            var thisbeamcentery = (_beam.TopLeft.Y + _beam.BottomLeft.Y) / 2 + offsety;
-            createMsgs(xs, thisbeamcentery, msgy, startx, endx, xstartx, xendx);
-            createHoles(hole, offsetx, offsety);
-        }
-
-        private void createHoles(List<JwHole> holes, double offsetx, double offsety)
-        {
-            foreach (var hole in holes)
-            {
-                hole.createTBLF();
-                createhole(hole.TopLeft.X + offsetx, hole.TopLeft.Y + offsety);
-                createhole(hole.BottomLeft.X + offsetx, hole.BottomLeft.Y + offsety);
-                if (hole.KongNum == 4)
-                {
-                    createhole(hole.TopRight.X + offsetx, hole.TopRight.Y + offsety);
-                    createhole(hole.BottomRight.X + offsetx, hole.BottomRight.Y + offsety);
-                }
-            }
-        }
-
         private void createhole(double x, double y)
         {
             JwwEnko enko = new JwwEnko();
@@ -1149,43 +894,6 @@ namespace JwShapeCommon
             enko.m_start_x = x;
             enko.m_start_y = y;
             Enkos.Add(enko);
-        }
-
-        /// <summary>
-        /// 
-        /// </summary>
-        /// <param name="xs"></param>
-        /// <param name="sy">center y</param>
-        /// <param name="msgy">标注高点</param>
-        /// <param name="beamleftx"></param>
-        /// <param name="beamrightx"></param>
-        /// <param name="beamxleftx"></param>
-        /// <param name="beamxrightx"></param>
-        private void createMsgs(List<double> xs, double sy, double msgy, double beamleftx, double beamrightx, double beamxleftx, double beamxrightx)
-        {
-            if (xs.Count > 0)
-            {
-                var blsx = beamleftx;
-
-                var blsxx = beamxleftx;
-
-                createsingleTen(blsxx, msgy);
-                foreach (var x in xs)
-                {
-                    if (blsxx != x)
-                    {
-                        createsingleTen(x, msgy);//创建点
-                        createsinglemsg(blsxx, x, msgy, sy);//创建寸法 标注
-                        blsxx = x;
-                    }
-
-                }
-                if (blsxx != beamxrightx)
-                {
-                    createsingleTen(beamxrightx, msgy);
-                    createsinglemsg(blsxx, beamxrightx, msgy, sy);
-                }
-            }
         }
 
         private void showxx()
@@ -1304,32 +1012,6 @@ namespace JwShapeCommon
             Tens.Add(ten1);
         }
 
-        private void cretaeFuzhu(double num1,double num2,double fznum1,double fznum2,bool showx=true)
-        {
-            if (showx)
-            {
-                JwwSen sen1 = new JwwSen();
-                sen1.m_nPenStyle = 2;
-                sen1.m_nPenColor = 4;
-                sen1.m_start_x = num1;
-                sen1.m_start_y = fznum1;
-                sen1.m_end_x = num1;
-                sen1.m_end_y = fznum2;
-                Sens.Add(sen1);
-
-                JwwSen sen2 = new JwwSen();
-                sen1.m_nPenStyle = 2;
-                sen1.m_nPenColor = 4;
-                sen1.m_start_x = num1;
-                sen1.m_start_y = fznum1;
-                sen1.m_end_x = num1;
-                sen1.m_end_y = fznum2;
-                Sens.Add(sen1);
-
-            }
-            
-        }
-
         private void createsinglemsg(double x1, double x2, double y, double sy, bool showx = true)
         {
             JwwSen sen1 = new JwwSen();
@@ -1380,14 +1062,6 @@ namespace JwShapeCommon
             sunpou.m_Moji.m_dSizeY = 0.5;
             //sunpou.m_Moji.
             Biaozhu.Add(sunpou);
-        }
-
-        private void createsingleTen(double x, double y)
-        {
-            JwwTen ten = new JwwTen();
-            ten.m_start_x = x;
-            ten.m_start_y = y;
-            Tens.Add(ten);
         }
 
         private JwwSen CreateSen(double x1, double y1, double x2, double y2, bool isfuzhu = false)

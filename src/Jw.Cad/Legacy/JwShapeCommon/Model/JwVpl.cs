@@ -1,14 +1,7 @@
-using JwShapeCommon.Compat; // 旧版 using Sunny.UI 带来的 First()/Last() 语义，见 SunnyCollectionsCompat
 using JwCore;
 using JwwHelper;
-using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.IO;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon.Model
 {
@@ -79,9 +72,6 @@ namespace JwShapeCommon.Model
 
         private const double longestsideLength = 95;
 
-        private const double shortsideLength = 50;
-
-        private const double topSpacing = 35;
         private const double jpSpacing = 45;
 
         private void createOther()

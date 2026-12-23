@@ -1,9 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations.Schema;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwCore
 {
@@ -46,6 +41,15 @@ namespace JwCore
         /// 可以用枚举 梁 柱 金物
         /// </summary>
         public MaterialType MaterialType { get; set; }
+
+        /// <summary>
+        /// 2026年12月1日 梁の幅の区分（梁のときだけ使う。100 → H-200x100 系、200 → H-200x200 系）。
+        /// 予算作成時に、解析した梁の幅と同じ区分の型番だけを選択肢に出す。梁以外は null。
+        /// </summary>
+        public BeamWidthType? BeamWidth { get; set; }
+
+        [NotMapped]
+        public virtual string BeamWidthText => BeamWidth is { } w ? $"{(int)w}mm" : "";
 
         public string Remark { get; set; }
 

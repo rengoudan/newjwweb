@@ -26,6 +26,12 @@ namespace JwShapeCommon
     /// </summary>
     public partial class JwFileHandle
     {
+        /// <summary>梁の候補矩形の上限：max(MinRectangleCap, 線数 × RectanglesPerLineCap)。実図面では矩形 ≒ 線数 / 4。</summary>
+        public const int MinRectangleCap = 2000, RectanglesPerLineCap = 10;
+
+        /// <summary>梁の候補矩形が上限を超えたため、梁なしとした（梁の色が違う可能性が高い）。</summary>
+        public bool BeamRectangleOverflow { get; private set; }
+
         private void FindRectangles(List<JwXian> segments)
         {
             Mians = new List<JWMian>();
@@ -56,19 +62,28 @@ namespace JwShapeCommon
             int excludedCount = 0;
             var nonDegenerateKeys = new HashSet<string>(StringComparer.Ordinal);
             var byVertex = new Dictionary<(double, double), List<List<JwXian>>>();
+            // 2026年11月29日 矩形数の上限。梁の色なら矩形はおおよそ線数の 1/4（1 本の梁 = 4 本の線）だが、
+            // 梁でない色（格子状の線など）では線どうしの組み合わせで矩形が爆発的に増え、後の「梁の識別」が
+            // 終わらなくなる（2伏図.jww の lc1：線 119 本 → 矩形 15613 個）。上限を超えたらこの色では梁なしとする。
+            int maxRects = Math.Max(MinRectangleCap, n * RectanglesPerLineCap);
+            bool overflow = false;
 
             // 移植修复（解析结果不确定）：
             // 旧版在 Parallel.For 里按“线程完成先后”把矩形追加进 Mians，矩形顺序 → 梁的顺序 → 梁番号后缀（A/B…）
             // 因而同一图纸、同一设定每次解析的梁番号都可能不同。
-            // 现在分两步：并行阶段只计算每条线段的候选矩形（互不共享状态），
-            // 然后按线段序号依次去重、生成 Mian —— 结果与单线程顺序执行完全相同，且每次一致。
+            // 现在分两步：并行阶段只计算每条线段的候选矩形，然后按线段序号依次去重、生成 Mian
+            // —— 结果与单线程顺序执行完全相同，且每次一致。
             var found = new List<(List<JWPoint> points, List<JwXian> rectangle, bool degenerate, string? key)>[n];
-            Parallel.For(0, n, i =>
+            var distinct = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            int distinctCount = 0;
+            Parallel.For(0, n, (i, state) =>
             {
                 var local = new List<(List<JWPoint>, List<JwXian>, bool, string?)>();
+                found[i] = local;
                 var seg1 = segments[i];
                 foreach (var seg2 in adj[i])
                 {
+                    if (Volatile.Read(ref overflow)) return;
                     if (XianEquals(seg2, seg1)) continue; // 跳过自身
                     foreach (var seg3 in adj[indexOf[seg2]])
                     {
@@ -86,57 +101,77 @@ namespace JwShapeCommon
                             bool degenerate = HasRepeatedVertex(points);
                             string? key = degenerate ? null : EdgeSetKey(points);
                             local.Add((points, rectangle, degenerate, key));
+                            // 重複を除いた矩形の数はスレッドの順序によらないので、上限の判定結果も毎回同じになる
+                            if (key != null && distinct.TryAdd(key, 0) && Interlocked.Increment(ref distinctCount) > maxRects)
+                            {
+                                Volatile.Write(ref overflow, true);
+                                state.Stop();
+                                return;
+                            }
                         }
                     }
                 }
-                found[i] = local;
             });
 
-            for (int i = 0; i < n; i++)
+            for (int i = 0; i < n && !overflow; i++)
             {
                 foreach (var (points, rectangle, degenerate, key) in found[i])
                 {
-                            {
-                                bool exists = degenerate
-                                    ? CandidatesSharingVertex(byVertex, points).Any(r => AreRectanglesEqual(r, rectangle))
-                                    : nonDegenerateKeys.Contains(key!);
-                                if (exists) continue;
+                    bool exists = degenerate
+                        ? CandidatesSharingVertex(byVertex, points).Any(r => AreRectanglesEqual(r, rectangle))
+                        : nonDegenerateKeys.Contains(key!);
+                    if (exists) continue;
 
-                                if (degenerate && excludeDegenerate)
-                                {
-                                    // 试验开关开启：仍参与去重（登记到顶点索引），但不生成 Mian
-                                    excludedCount++;
-                                    foreach (var v in points.Select(VertexKey).Distinct())
-                                    {
-                                        if (!byVertex.TryGetValue(v, out var exList)) byVertex[v] = exList = new List<List<JwXian>>();
-                                        exList.Add(rectangle);
-                                    }
-                                    continue;
-                                }
+                    if (degenerate && excludeDegenerate)
+                    {
+                        // 试验开关开启：仍参与去重（登记到顶点索引），但不生成 Mian
+                        excludedCount++;
+                        foreach (var v in points.Select(VertexKey).Distinct())
+                        {
+                            if (!byVertex.TryGetValue(v, out var exList)) byVertex[v] = exList = new List<List<JwXian>>();
+                            exList.Add(rectangle);
+                        }
+                        continue;
+                    }
 
-                                // 以下与原实现相同
-                                JWMian m = new JWMian();
-                                var storlst = rectangle.OrderByDescending(t => t.Distance());
-                                var maxd = rectangle.OrderByDescending(t => t.Distance()).First();
-                                var mind = storlst.Last();
-                                m.Width = maxd.Distance();
-                                m.Length = m.Width;
-                                m.Height = mind.Distance();
-                                bool isbiancha = false;
-                                m.Jiaodu = maxd.Jiaodu(out isbiancha);
-                                m.IsJiaoduPiancha = isbiancha;
-                                m.Xians = new List<JwXian>(rectangle);
-                                m.Points = points;
-                                Mians.Add(m);
+                    // 以下与原实现相同
+                    JWMian m = new JWMian();
+                    var storlst = rectangle.OrderByDescending(t => t.Distance());
+                    var maxd = rectangle.OrderByDescending(t => t.Distance()).First();
+                    var mind = storlst.Last();
+                    m.Width = maxd.Distance();
+                    m.Length = m.Width;
+                    m.Height = mind.Distance();
+                    bool isbiancha = false;
+                    m.Jiaodu = maxd.Jiaodu(out isbiancha);
+                    m.IsJiaoduPiancha = isbiancha;
+                    m.Xians = new List<JwXian>(rectangle);
+                    m.Points = points;
+                    Mians.Add(m);
 
-                                if (!degenerate) nonDegenerateKeys.Add(key!);
-                                foreach (var v in points.Select(VertexKey).Distinct())
-                                {
-                                    if (!byVertex.TryGetValue(v, out var list)) byVertex[v] = list = new List<List<JwXian>>();
-                                    list.Add(rectangle);
-                                }
-                            }
+                    if (!degenerate) nonDegenerateKeys.Add(key!);
+                    foreach (var v in points.Select(VertexKey).Distinct())
+                    {
+                        if (!byVertex.TryGetValue(v, out var list)) byVertex[v] = list = new List<List<JwXian>>();
+                        list.Add(rectangle);
+                    }
+                    if (Mians.Count > maxRects)
+                    {
+                        overflow = true;
+                        break;
+                    }
                 }
+            }
+
+            if (overflow)
+            {
+                int color = Drawing.Settings.BeamParseColor?.ColorNumber ?? -1;
+                Log.Warn("梁の候補矩形が多すぎるため梁なしとする color={Color} 線 {Lines}本 矩形 {Rects}個超（上限 {Max}） file={File}",
+                    color, n, Mians.Count, maxRects, LogFileName);
+                SendMsg($"{color}番の色では梁の候補の矩形が {maxRects} 個を超えました（線 {n} 本）。梁の色ではない可能性が高いため、この色では梁を識別しません。");
+                BeamRectangleOverflow = true;
+                Mians = new List<JWMian>();
+                return;
             }
 
             if (excludeDegenerate)

@@ -4,10 +4,13 @@
 import * as THREE from '../lib/three/three.module.js';
 import { OrbitControls } from '../lib/three/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from '../lib/three/CSS2DRenderer.js';
+import { DIM_OPACITY, addBoxes, createDemo, fit, makeJoint, material, setOpacity } from './fittings3d.js';
 
 const STEEL = 0x2f5597, HOLE = 0xffd600, PROBLEM = 0xff2d2d, HEAD = 0x2e7d32, DIM = 0xe65100;
+const GHOST = 0x6a7fa8;
 
-export function create(host, model, dotnet) {
+/** keep：前の表示の camera() の値。渡すと視点を引き継ぐ（穴の追加などで描き直すとき）。 */
+export function create(host, model, dotnet, keep) {
     const width = () => Math.max(host.clientWidth, 100);
     const height = () => Math.max(host.clientHeight, 100);
 
@@ -119,7 +122,9 @@ export function create(host, model, dotnet) {
     chain('Left', x => [x, 0, -gap], x => [x, 0, 0], [0, 0, -1]);
     chain('Top', x => [x, B / 2 + gap, H / 2], x => [x, B / 2, H / 2], [0, 1, 0]);
 
-    // ホバー：穴の情報
+    const fittings = createFittings(root, model.fittings, text => dotnet?.invokeMethodAsync('OnTip', text));
+
+    // ホバー：穴の情報。穴に当たっていなければ金物・相手の梁の説明
     const ray = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
     let hovered = null;
@@ -133,9 +138,13 @@ export function create(host, model, dotnet) {
             hovered = h;
             dotnet?.invokeMethodAsync('OnHover', h ? holeIndex(h) : -1);
         }
+        if (e.buttons) fittings.hold(); // 回転・移動のドラッグ中は始めも終わりもしない
+        else fittings.hover(ray);
     };
+    const onLeave = () => fittings.stop();
     const holeIndex = h => model.holes.indexOf(h);
     renderer.domElement.addEventListener('pointermove', onMove);
+    renderer.domElement.addEventListener('pointerleave', onLeave);
 
     function label(text, x, y, z, cls, parent = root) {
         const div = document.createElement('div');
@@ -149,28 +158,17 @@ export function create(host, model, dotnet) {
 
     const state = { machine: false };
     const resetView = () => {
-        // 取付け姿勢：上面側から斜め上に見下ろす／加工機の向き：先端側から材軸方向に見る（旧版と同じ方向）
-        const dir = state.machine ? new THREE.Vector3(1.5, -0.6, -0.9) : new THREE.Vector3(1, -1.6, -1.2);
-        dir.normalize();
+        // 取付け姿勢：ウェブの横から斜め上に見下ろす／加工機の向き：先端側から材軸方向に見る。
+        // 先端＝左・尾端＝右（2D 図と同じ並び）になるよう、視点は -Y 側（旧版と同じ方向）
+        const dir = state.machine ? new THREE.Vector3(1.5, 0.6, -0.9) : new THREE.Vector3(1, 1.6, -1.2);
         root.updateMatrixWorld(true);
-        const bbox = new THREE.Box3().setFromObject(root);
-        const center = bbox.getCenter(new THREE.Vector3());
-        const radius = bbox.getBoundingSphere(new THREE.Sphere()).radius;
-        // 縦横の狭い方の画角に、外接球が収まる距離（旧版 ZoomExtents 相当）
-        const vfov = THREE.MathUtils.degToRad(camera.fov);
-        const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
-        const dist = radius / Math.sin(Math.min(vfov, hfov) / 2) * 1.05;
-        camera.position.copy(center).addScaledVector(dir, -dist);
-        camera.near = dist / 1000;
-        camera.far = dist * 10;
-        camera.updateProjectionMatrix();
-        controls.target.copy(center);
-        controls.update();
+        fit(camera, controls, new THREE.Box3().setFromObject(root), dir);
     };
 
     let frame = 0;
     const loop = () => {
         frame = requestAnimationFrame(loop);
+        fittings.tick();
         renderer.render(scene, camera);
         labels.render(scene, camera);
     };
@@ -183,7 +181,13 @@ export function create(host, model, dotnet) {
     });
     resize.observe(host);
 
+    if (keep?.machine) { state.machine = true; root.rotation.x = Math.PI / 2; }
     resetView();
+    if (keep) {
+        camera.position.fromArray(keep.position);
+        controls.target.fromArray(keep.target);
+        controls.update();
+    }
     loop();
 
     return {
@@ -196,20 +200,55 @@ export function create(host, model, dotnet) {
             dims.visible = on;
             dims.traverse(o => { if (o.isCSS2DObject) o.element.style.display = on ? '' : 'none'; });
         },
+        setFittings(on) { fittings.show(on); },
         reset: resetView,
+        camera: () => ({ position: camera.position.toArray(), target: controls.target.toArray(), machine: state.machine }),
         dispose() {
             cancelAnimationFrame(frame);
             resize.disconnect();
+            fittings.stop();
             renderer.domElement.removeEventListener('pointermove', onMove);
+            renderer.domElement.removeEventListener('pointerleave', onLeave);
             controls.dispose();
             scene.traverse(o => {
                 o.geometry?.dispose();
                 if (o.isCSS2DObject) o.element.remove();
             });
             renderer.dispose();
+            renderer.forceContextLoss(); // 描き直しのたびに WebGL コンテキストが残らないように
             renderer.domElement.remove();
             labels.domElement.remove();
         },
+    };
+}
+
+// 金物（B・BG）。分解表示は fittings3d.js（建物全体の 3D と共用）
+function createFittings(root, data, status) {
+    const group = new THREE.Group();
+    root.add(group);
+    const targets = [];   // マウス判定の対象
+    const joints = (data?.joints ?? []).map(j => makeJoint(j, group));
+    for (const j of joints) targets.push(...j.meshes);
+    const ghosts = (data?.ghosts ?? []).map(g => {
+        const m = material(GHOST, 0.3);
+        targets.push(...addBoxes(g.boxes, m, group, { tip: g.tip, joint: null }));
+        return m;
+    });
+    const dim = (demo, on) => {
+        for (const j of joints) if (j !== demo) j.mats.forEach(m => setOpacity(m, on ? DIM_OPACITY : 1));
+        ghosts.forEach(m => setOpacity(m, on ? 0.06 : 0.3));
+    };
+    const demo = createDemo({ status, begin: j => { dim(j, true); return j; }, end: j => dim(j, false) });
+    return {
+        hover(ray) {
+            if (!group.visible) return;
+            const hit = ray.intersectObjects(targets.filter(t => t.parent.visible && t.visible), false)[0];
+            demo.hover(hit?.object.userData.joint ?? null, hit?.object.userData.tip ?? null);
+        },
+        hold: demo.hold,
+        stop: demo.stop,
+        show(on) { demo.stop(); group.visible = on; },
+        tick: demo.tick,
     };
 }
 

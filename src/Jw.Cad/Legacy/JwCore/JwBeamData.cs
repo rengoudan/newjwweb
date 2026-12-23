@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using NetTopologySuite.Geometries;
 
 namespace JwCore
@@ -62,9 +57,43 @@ namespace JwCore
         public string InitialBeamCode { get; set; } = "";
 
         /// <summary>
+        /// 2026年12月10日 芯長から計算した、土台梁符号と比べる前の初期梁符号。
+        /// 土台梁符号と重なった場合、InitialBeamCode は顺延後の値になり、ここには元の値が残る。
+        /// 土台梁符号を変えたあとの「梁番号の一括付け直し」で、ここから顺延をやり直す。空 = 旧データ（InitialBeamCode と同じ）。
+        /// </summary>
+        public string RawInitialBeamCode { get; set; } = "";
+
+        /// <summary>2026年12月10日 InitialBeamCode が土台梁符号との重なりで顺延されたか（顺延されたものは末尾 A を外さない）</summary>
+        public bool IsDodaiShifted { get; set; }
+
+        /// <summary>
         /// 同上 在选择查看梁的时候 如果上面的属性为true则允许设置此
         /// </summary>
         public BaiFangGTBDistanceType BaiFangGTBDistance { get; set; } = BaiFangGTBDistanceType.A35;
+
+        /// <summary>
+        /// 2026年12月1日 設計図から測った梁の幅（mm）
+        /// </summary>
+        public double SectionWidth { get; set; } = 100;
+
+        /// <summary>
+        /// 2026年12月1日 梁の幅の区分（100 / 200）
+        /// </summary>
+        public BeamWidthType WidthType { get; set; } = BeamWidthType.W100;
+
+        /// <summary>
+        /// 2026年12月1日 G 端のとき、勝方の中心線から敗方の端面までの距離（mm）= 勝方の幅/2 + 隙間。
+        /// 勝方 100 なら 55、勝方 200 なら 105（隙間 5 のとき）。
+        /// </summary>
+        public double StartGOffset { get; set; } = 55;
+
+        public double EndGOffset { get; set; } = 55;
+
+        /// <summary>
+        /// 2026年12月1日 G 端の上下追加穴が K柱・下階柱の穴と 45mm 未満のため削除された梁（要確認）。
+        /// 穴の計算（JwBeam.holeorder）の結果を保存時に写す。工事一覧の状態列・階画面の「確認」列で使う。
+        /// </summary>
+        public bool HasDroppedGExtraHole { get; set; }
         /// <summary>
         /// 2026年4月21日 增加梁指纹的概念
         /// </summary>

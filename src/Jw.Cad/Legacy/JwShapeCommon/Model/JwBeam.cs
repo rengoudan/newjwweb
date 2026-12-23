@@ -1,17 +1,8 @@
-using JwShapeCommon.Compat; // 旧版 using Sunny.UI 带来的 First()/Last() 语义，见 SunnyCollectionsCompat
 using JwCore;
 using JwShapeCommon.Model;
 using JwwHelper;
-using Microsoft.Extensions.Logging.Abstractions;
-using NetTopologySuite.Algorithm;
-using NetTopologySuite.Geometries;
-using System;
-using System.Collections.Generic;
 using System.Drawing;
-using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -40,6 +31,12 @@ namespace JwShapeCommon
         /// 2026年4月17日 初始beamcode 由端 及900/910 单一逻辑生成
         /// </summary>
         public string InitialBeamCode { get; set; }
+
+        /// <summary>2026年12月10日 土台梁符号と比べる前の初期梁符号（顺延していなければ InitialBeamCode と同じ）</summary>
+        public string RawInitialBeamCode { get; set; } = "";
+
+        /// <summary>2026年12月10日 InitialBeamCode が土台梁符号との重なりで顺延されたか</summary>
+        public bool IsDodaiShifted { get; set; }
 
         public bool HasQiegeStart { get; set; }
 
@@ -140,6 +137,7 @@ namespace JwShapeCommon
         {
             Id= Guid.NewGuid().ToString();
             parenbeam.IsParentBeam = true;
+            CopyWidthFrom(parenbeam);
             if (parenbeam.DirectionType == BeamDirectionType.Horizontal)
             {
                 TopLeft = start;
@@ -175,10 +173,9 @@ namespace JwShapeCommon
             double wc = 30 / Drawing.Scale;
             Id = Guid.NewGuid().ToString();
             parenbeam.IsParentBeam = true;
+            CopyWidthFrom(parenbeam);
             List<JWPoint> qglst = new List<JWPoint>();
 
-            bool isdengyustart = false;
-            bool isdengyuend = false;
             List<JwHole> yhs;
             if (parenbeam.DirectionType == BeamDirectionType.Horizontal)
             {
@@ -187,7 +184,6 @@ namespace JwShapeCommon
                 this.Holes.AddRange(yhs);
                 if (qiegestart)
                 {
-                    isdengyuend=true;
                     TopLeft = new JWPoint(start.X+3/Drawing.Scale,start.Y);
                     
                     BottomLeft = new JWPoint(TopLeft.X, parenbeam.BottomLeft.Y);
@@ -228,7 +224,6 @@ namespace JwShapeCommon
                 }
                 if(qiegeend)
                 {
-                    isdengyuend = true;
                     TopRight = new JWPoint(end.X - 3d / Drawing.Scale, end.Y);
                     BottomRight = new JWPoint(TopRight.X, BottomLeft.Y);
                     qglst.Add(new JWPoint(end.X, parenbeam.CenterPoint.Y));
@@ -459,10 +454,9 @@ namespace JwShapeCommon
         {
             Id = Guid.NewGuid().ToString();
             parenbeam.IsParentBeam = true;
+            CopyWidthFrom(parenbeam);
             double wc = 30 / Drawing.Scale;
             List<JWPoint> qglst = new List<JWPoint>();
-            bool isdengyustart = false;
-            bool isdengyuend = false;
             List<JwHole> yhs;
             if (parenbeam.DirectionType == BeamDirectionType.Horizontal)
             {
@@ -473,7 +467,6 @@ namespace JwShapeCommon
                 double bottomy = parenbeam.BottomLeft.Y;
                 if (qiegestart)
                 {
-                    isdengyuend = true;
                     var left=start+3d/ Drawing.Scale;
                     TopLeft = new JWPoint(left, topy);
 
@@ -514,7 +507,6 @@ namespace JwShapeCommon
                 }
                 if (qiegeend)
                 {
-                    isdengyuend = true;
                     var right=end-3d/ Drawing.Scale;
                     TopRight = new JWPoint(right, topy);
                     BottomRight = new JWPoint(right, bottomy);
@@ -697,72 +689,6 @@ namespace JwShapeCommon
             }
         }
 
-        /// <summary>
-        /// jwmian里的point是经过极角排序后的
-        /// 2026年10月23日 在此处 处理默认B端的结束中心点位置
-        /// 2026年10月21日 梁符号不对的情况因为在处理垂直的结束中心点 应该减 不应该加
-        /// </summary>
-        /// <param name="mian"></param>
-        /// <param name="frompoints"></param>
-        private void parseBymian(JWMian mian,bool frompoints)
-        {
-            points = new List<JWPoint>();
-            points = mian.Points;
-            points = points.Distinct(new JwPointComparint()).ToList();
-
-            TopLeft = points[0].Jiangjingdu(Drawing.Precision);
-            TopRight=points[1].Jiangjingdu(Drawing.Precision);
-            BottomRight=points[2].Jiangjingdu(Drawing.Precision);
-            BottomLeft = points[3].Jiangjingdu(Drawing.Precision);
-            CenterPoint = new JWPoint();
-            CenterPoint.X = points.Average(t => t.X);
-            //CenterPoint.X=Math.Round(CenterPoint.X,2);
-            CenterPoint.Y = points.Average(t => t.Y);
-            Jiaodu = mian.Jiaodu;
-            //JisuanWidthHeight();
-            if (mian.Jiaodu == 0 || mian.Jiaodu == 180)
-            {
-                Width = Math.Round(mian.Width * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                Height = Math.Round(mian.Height * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                DirectionType = BeamDirectionType.Horizontal;
-                TopLeft = points.OrderBy(t => t.X).ThenByDescending(t => t.Y).ToList().First().Jiangjingdu(Drawing.Precision);
-                TopRight = points.OrderByDescending(t => t.X).ThenByDescending(t => t.Y).ToList().First().Jiangjingdu(Drawing.Precision);
-                BottomLeft = points.OrderBy(t => t.X).ThenBy(t => t.Y).ToList().First().Jiangjingdu(Drawing.Precision);
-                BottomRight = points.OrderByDescending(t => t.X).ThenBy(t => t.Y).First().Jiangjingdu(Drawing.Precision);
-                StartCenter = Math.Round((TopLeft.X + (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                EndCenter = Math.Round((TopRight.X - (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                Center = CenterPoint.Y;
-            }
-            //默认起始 梁起 +50 终-50 /除去scale
-            else if (mian.Jiaodu == -90||mian.Jiaodu==90)
-            {
-                Height = Math.Round(mian.Width * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                Width = Math.Round(mian.Height * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                DirectionType = BeamDirectionType.Vertical;
-                TopLeft = points.OrderBy(t => t.X).ThenByDescending(t => t.Y).ToList().First().Jiangjingdu(Drawing.Precision);
-                TopRight = points.OrderByDescending(t => t.X).ThenByDescending(t => t.Y).ToList().First().Jiangjingdu(Drawing.Precision);
-                BottomLeft = points.OrderBy(t => t.X).ThenBy(t => t.Y).ToList().First().Jiangjingdu(Drawing.Precision);
-                BottomRight = points.OrderByDescending(t => t.X).ThenBy(t => t.Y).First().Jiangjingdu(Drawing.Precision);
-                StartCenter = Math.Round((BottomLeft.Y + (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                EndCenter = Math.Round((TopLeft.Y - (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                Center = CenterPoint.X;
-            }
-            else
-            {
-                Width = Math.Round(mian.Width * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                Height = Math.Round(mian.Height * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                if (mian.Jiaodu < 0)
-                {
-                    DirectionType = BeamDirectionType.Youshang;
-                }
-                else
-                {
-                    DirectionType = BeamDirectionType.YouXia;
-                }
-            }
-            
-        }
-
         private void createBeamBaseData(JWMian main)
         {
             double w2 = main.Length / 2d;
@@ -811,14 +737,15 @@ namespace JwShapeCommon
             this.BottomRight = bottom[1].Jiangjingdu(Drawing.Precision);
             this.CenterPoint = main.CenterPoint.Jiangjingdu(Drawing.Precision);
             this.Jiaodu= main.Jiaodu;
+            SetSectionWidth(main.Height); // 2026年12月1日 短辺 = 梁の幅
             if (Jiaodu == 0 || Jiaodu == 180)
             {
-                Width = Math.Round(main.Width * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                Height = Math.Round(main.Height * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
+                Width = Math.Round(main.Width * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
+                Height = Math.Round(main.Height * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
                 
                 DirectionType = BeamDirectionType.Horizontal;
-                StartCenter = Math.Round((TopLeft.X + (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                EndCenter = Math.Round((TopRight.X - (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
+                StartCenter = Math.Round((TopLeft.X + (50 / Drawing.Scale)) * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
+                EndCenter = Math.Round((TopRight.X - (50 / Drawing.Scale)) * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
                 Center = CenterPoint.Y;
             }
             else if(Jiaodu==90)
@@ -835,11 +762,11 @@ namespace JwShapeCommon
                 //this.BottomLeft = bottom[0];//.Jiangjingdu(Drawing.Precision);
                 //this.BottomRight = bottom[1];//.Jiangjingdu(Drawing.Precision);
                 //this.CenterPoint = main.CenterPoint.Jiangjingdu(Drawing.Precision);
-                Height = Math.Round(main.Width * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                Width = Math.Round(main.Height * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
+                Height = Math.Round(main.Width * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
+                Width = Math.Round(main.Height * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
                 DirectionType = BeamDirectionType.Vertical;
-                StartCenter = Math.Round((BottomLeft.Y + (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
-                EndCenter = Math.Round((TopLeft.Y - (50 / Drawing.Scale)) * Drawing.Scale, Drawing.Precision - 2) / Drawing.Scale;
+                StartCenter = Math.Round((BottomLeft.Y + (50 / Drawing.Scale)) * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
+                EndCenter = Math.Round((TopLeft.Y - (50 / Drawing.Scale)) * Drawing.Scale, Drawing.SizeRoundDigits) / Drawing.Scale;
                 Center = CenterPoint.X;
             }
             //else if(Jiaodu<90)
@@ -869,31 +796,40 @@ namespace JwShapeCommon
 
         }
 
-        public void ChangeStartCenter()
+        /// <summary>
+        /// 起点を G 端にする：端面を勝方の中心線（StartCenter）から gOffsetMm（勝方の幅/2 + 隙間）の位置に置く。
+        /// 2026年12月1日 従来は 55 固定（勝方 100 前提）。
+        /// </summary>
+        public void ChangeStartCenter(double gOffsetMm = 55)
         {
+            StartGOffset = gOffsetMm;
+            double d = gOffsetMm / Drawing.Scale;
             if(DirectionType==BeamDirectionType.Horizontal)
             {
-                TopLeft.X = StartCenter + (55 / Drawing.Scale);
-                BottomLeft.X = StartCenter + (55 / Drawing.Scale);
+                TopLeft.X = StartCenter + d;
+                BottomLeft.X = StartCenter + d;
             }
             if (DirectionType == BeamDirectionType.Vertical) {
-                BottomLeft.Y = StartCenter + (55 / Drawing.Scale);
-                BottomRight.Y = StartCenter + (55 / Drawing.Scale);
+                BottomLeft.Y = StartCenter + d;
+                BottomRight.Y = StartCenter + d;
             }
             rejisuan();
         }
 
-        public void ChangeEndCenter()
+        /// <summary>終点を G 端にする（<see cref="ChangeStartCenter"/> と同じ）</summary>
+        public void ChangeEndCenter(double gOffsetMm = 55)
         {
+            EndGOffset = gOffsetMm;
+            double d = gOffsetMm / Drawing.Scale;
             if (DirectionType == BeamDirectionType.Horizontal)
             {
-                TopRight.X = EndCenter - (55 / Drawing.Scale);
-                BottomRight.X = EndCenter - (55 / Drawing.Scale);
+                TopRight.X = EndCenter - d;
+                BottomRight.X = EndCenter - d;
             }
             if (DirectionType == BeamDirectionType.Vertical)
             {
-                TopLeft.Y = EndCenter - (55 / Drawing.Scale);
-                TopRight.Y = EndCenter - (55 / Drawing.Scale);
+                TopLeft.Y = EndCenter - d;
+                TopRight.Y = EndCenter - d;
             }
             rejisuan();
         }
@@ -935,6 +871,58 @@ namespace JwShapeCommon
         /// </summary>
         public BaiFangGTBDistanceType BaiFangGTBDistance = BaiFangGTBDistanceType.A35;
 
+        /// <summary>
+        /// 2026年12月1日 設計図から測った梁の幅（mm、矩形の短辺 × 縮尺）
+        /// </summary>
+        public double SectionWidth = 100;
+
+        /// <summary>
+        /// 2026年12月1日 梁の幅の区分（100 / 200）。型番は解析では決めず、予算作成時に選ぶ。
+        /// </summary>
+        public BeamWidthType WidthType = BeamWidthType.W100;
+
+        /// <summary>
+        /// 2026年12月1日 起点が G 端のとき、勝方の中心線から本梁の端面までの距離（mm）。勝方 100 → 55、勝方 200 → 105。
+        /// </summary>
+        public double StartGOffset = 55;
+
+        /// <summary>終点が G 端のときの同上</summary>
+        public double EndGOffset = 55;
+
+        /// <summary>
+        /// 2026年12月10日 起点が G 端で、勝方が 200 幅の梁か（梁符号の計算だけに使う。芯々長・描画・CSV には影響しない）
+        /// </summary>
+        public bool StartWinnerIs200;
+
+        /// <summary>終点の同上</summary>
+        public bool EndWinnerIs200;
+
+        /// <summary>幅の情報（幅・区分・G 端の距離）を写す（切断した子梁、DB からの復元用）</summary>
+        public void CopyWidthFrom(JwBeam other)
+        {
+            SectionWidth = other.SectionWidth;
+            WidthType = other.WidthType;
+            StartGOffset = other.StartGOffset;
+            EndGOffset = other.EndGOffset;
+            StartWinnerIs200 = other.StartWinnerIs200;
+            EndWinnerIs200 = other.EndWinnerIs200;
+        }
+
+        public void CopyWidthFrom(JwBeamData other)
+        {
+            SectionWidth = other.SectionWidth;
+            WidthType = other.WidthType;
+            StartGOffset = other.StartGOffset;
+            EndGOffset = other.EndGOffset;
+        }
+
+        /// <summary>矩形の短辺（図面単位）から幅を設定する</summary>
+        private void SetSectionWidth(double shortSide)
+        {
+            SectionWidth = Math.Round(shortSide * Drawing.Scale, 1);
+            WidthType = JwConstants.ClassifyBeamWidth(SectionWidth);
+        }
+
         public List<JwBeamVertical> Baifangs= new List<JwBeamVertical>();
 
         public List<JwKongZu> Kongzus=new List<JwKongZu>();
@@ -974,7 +962,14 @@ namespace JwShapeCommon
             data.GongQu = this.GongQu;
             data.HasBFG=this.HasBFG;
             data.BaiFangGTBDistance=this.BaiFangGTBDistance;
+            data.SectionWidth = this.SectionWidth;
+            data.WidthType = this.WidthType;
+            data.StartGOffset = this.StartGOffset;
+            data.EndGOffset = this.EndGOffset;
+            data.HasDroppedGExtraHole = this.HasDroppedGExtraHole; // 2026年12月1日 要確認（G 端の追加穴を削除）
             data.InitialBeamCode=this.InitialBeamCode;
+            data.RawInitialBeamCode = this.RawInitialBeamCode;
+            data.IsDodaiShifted = this.IsDodaiShifted;
             data.HasCsv=this.HasCsv;
             data.Jiaodu=this.Jiaodu;
             data.CenterPoint = this.CenterPoint.ToPoint();
@@ -1012,11 +1007,6 @@ namespace JwShapeCommon
         public List<JwBeamMarkPoint> jwBeamMarks = new List<JwBeamMarkPoint>();
 
         public List<JwHoleMachining> JwHoleMachinings = new List<JwHoleMachining>();
-
-        /// <summary>
-        /// 用来避免重复对absolutepd 赋值导致的 list重复
-        /// </summary>
-        private bool _hasOrdered = false;
 
         /// <summary>
         /// 方法在对absolutepd赋值的时候调用，目前仅在加载渲染显示后调用
@@ -1173,8 +1163,53 @@ namespace JwShapeCommon
             endx.PreBeamStartDistance = Math.Round(endx.Coordinate - sb, 2);
             endx.PreCenterDistance = Math.Round(endx.Coordinate - precb, 2);
             checkAddMark(endx);
+            // 2026年12月1日 芯终点与已有孔组标记同一坐标时（如 B 端位置正好有接触孔），checkAddMark 不追加 endx，
+            // 梁上就没有芯终点标记，梁図JW 的芯距离・梁长按累加值计算而短 20mm（2FA(元図) BJ5+445：2700/2747 → 应为 2720/2767）。
+            // 此时把芯终点标志加到该已有标记上。
+            if (!jwBeamMarks.Contains(endx))
+            {
+                var same = jwBeamMarks.Find(t => t.IsCenter && !t.IsCenterStart && Math.Round(t.Coordinate, 2) == Math.Round(endx.Coordinate, 2));
+                if (same != null) same.IsCenterEnd = true;
+            }
+
+            DropGExtraNearPillar();
 
             //XXLength = jwBeamMarks.Sum(m => m.PreCenterDistance);
+        }
+
+        /// <summary>
+        /// 2026年12月1日 最近一次 holeorder 时去掉的 G 端追加孔列的位置（距梁起点 mm）。非空时该梁为「要確認」。
+        /// </summary>
+        public List<double> DroppedGExtraHoles { get; private set; } = new List<double>();
+
+        /// <summary>
+        /// 2026年12月1日 有被去掉的 G 端追加孔列（需人工确认加工内容）。
+        /// </summary>
+        public bool HasDroppedGExtraHole => DroppedGExtraHoles.Count > 0;
+
+        /// <summary>
+        /// 2026年12月1日 G 端上下（翼缘）原约定打 2 列（G 中心 + 往梁内侧 56mm 的追加列）。
+        /// 追加列与 K柱・下階柱的翼缘孔列中心距小于 GExtraPillarMinGap（45mm）时，两列孔会重叠或过近
+        /// （2FA(元図) G2+190：追加列 899 与 K柱列 882.7 相距 16mm），此时优先保留柱的上下孔，去掉 G 追加列。
+        /// 腹板孔和 G 中心的翼缘列不变。
+        /// </summary>
+        private void DropGExtraNearPillar()
+        {
+            DroppedGExtraHoles = new List<double>();
+            double min = Drawing.Settings.Rules.GExtraPillarMinGap / Drawing.Scale;
+            var pillarCols = JwHoleMachinings
+                .Where(m => !m.IsGExtraFlange && (m.HasLeft || m.HasRight)
+                            && (m.HoleCreateFrom == HoleCreateFrom.Pillar || m.HoleCreateFrom == HoleCreateFrom.DownPillar))
+                .ToList();
+            if (pillarCols.Count == 0) return;
+            foreach (var g in JwHoleMachinings.Where(m => m.IsGExtraFlange).ToList())
+            {
+                bool near = pillarCols.Any(p => Math.Abs(p.RealLocation - g.RealLocation) < min
+                                                && ((g.HasLeft && p.HasLeft) || (g.HasRight && p.HasRight)));
+                if (!near) continue;
+                JwHoleMachinings.Remove(g);
+                DroppedGExtraHoles.Add(Math.Round(g.RelativeStartDistance, 1));
+            }
         }
 
         private void checkAddMark(JwBeamMarkPoint mark)
@@ -1352,8 +1387,8 @@ namespace JwShapeCommon
             {
                 maxb = maxb + 50 / Drawing.Scale;
             }
-
-            // 2026年12月6日 手動追加の穴の面を記録（プレビューで色を変える）
+            
+            // 2026年12月4日 手動追加の穴の面を記録（預覧で色を変える）
             if (jwHoleMachining.HoleCreateFrom == HoleCreateFrom.Manual)
             {
                 jwHoleMachining.ManualLeft = jwHoleMachining.HasLeft;
@@ -1362,7 +1397,9 @@ namespace JwShapeCommon
             }
             if (jwHoleMachining.RealLocation < maxb && jwHoleMachining.RealLocation > minb)
             {
-                var z = JwHoleMachinings.Find(t => Math.Round(t.RealLocation, 2) == Math.Round(jwHoleMachining.RealLocation,2));
+                // 2026年12月10日 孔距不同的列（200 胜方的连结端点孔）不与其他列合流，各自保留
+                var z = JwHoleMachinings.Find(t => Math.Round(t.RealLocation, 2) == Math.Round(jwHoleMachining.RealLocation,2)
+                                                   && Math.Abs(t.PairPitch - jwHoleMachining.PairPitch) < 1e-6);
                 if (z == null)
                 {
                     this.JwHoleMachinings.Add(jwHoleMachining);
@@ -1379,6 +1416,12 @@ namespace JwShapeCommon
                     z.HasLeft = z.HasLeft || jwHoleMachining.HasLeft;
                     z.HasRight = z.HasRight || jwHoleMachining.HasRight;
                     z.HasTop = z.HasTop || jwHoleMachining.HasTop;
+                    // 2026年12月1日 G 端追加孔列与其他孔组的列完全重合时，这一列也是其他孔组的孔，不能当作 G 追加列去掉
+                    if (z.IsGExtraFlange && !jwHoleMachining.IsGExtraFlange)
+                    {
+                        z.IsGExtraFlange = false;
+                        z.HoleCreateFrom = jwHoleMachining.HoleCreateFrom;
+                    }
                 }
             }
             
@@ -1404,7 +1447,8 @@ namespace JwShapeCommon
                     HasLeft = true,
                     HasRight=false,
                     HasTop= false,
-                    HoleCreateFrom = hole.FirstCreateFrom
+                    HoleCreateFrom = hole.FirstCreateFrom,
+                    PairPitch = hole.PairPitch, // 2026年12月10日 200 胜方时 156
                 };
                 //JwHoleMachinings.Add(preleft);
                 reifneedaddm(preleft);
@@ -1420,62 +1464,23 @@ namespace JwShapeCommon
         /// <returns></returns>
         public string ToProcessCsv()
         {
-            StringBuilder sb=new StringBuilder();
-            sb.Append("START\r\n");
-            sb.Append(string.Format("{0},{1}-,{2}-,{3},,, {4}, 0.0, {5}, {6}, 0, 0.0, 0.0\r\n", "", this.GongQu, "", "", "H-200x100x5.5x8", Length, "1"));
-            sb.Append("0, 0, 0, , 0, 0\r\n");
-            var rights=  JwHoleMachinings.Where(t => t.HasRight).OrderBy(t=>t.RelativeStartDistance).ToList();
-
-            var lefts= JwHoleMachinings.Where(t => t.HasLeft).OrderBy(t => t.RelativeStartDistance).ToList();
-
-            var tops= JwHoleMachinings.Where(t => t.HasTop).OrderBy(t => t.RelativeStartDistance).ToList();
-            double ry = CsvFlangeOffset();
-            if(rights.Count>0)
-            {
-                sb.Append("右面穴\r\n");
-                AppendCsvHoleLines(sb, rights, -ry);
-            }
-            if(lefts.Count>0)
-            {
-                sb.Append("左面穴\r\n");
-                AppendCsvHoleLines(sb, lefts, -ry);
-            }
-
-            double cy = CsvWebY();
-            if(tops.Count>0)
-            {
-                sb.Append("上面穴\r\n");
-                AppendCsvHoleLines(sb, tops, cy);
-            }
-            sb.Append("END\r\n");
-            sb.Append("\r\n");
-            //sb.Append(string.Format("{0},{1}-,{2}-,{3},,, {4}, 0.0, {5}, {6}, 0, 0.0, 0.0\r\n", "", Gongqu, Liangfuhao, Louceng, "H-200x100x5.5x8", SingleBeamLength.ToString("0.0"), benshu));
-            //sb.Append("0, 0, 0, , 0, 0\r\n");
-            //绘制上  对应csv的 右
-
-            //foreach(var jfm in jwBeamMarks)
-            //{
-            //    if(jfm.HasAppend&&jfm.AppendHole!=null)
-            //    {
-            //        sb.Append(string.Format("1, {0}, {1}, , {2}, {3}\r\n", jfm.Point.X.ToString("0.00"), jfm.Point.Y.ToString("0.00"), jfm.AppendHole.KongNum, jfm.AppendHole.SuoShuMian.ToString("D")));
-            //    }
-            //    else
-            //    {
-            //        sb.Append(string.Format("1, {0}, {1}, , {2}, {3}\r\n", jfm.Point.X.ToString("0.00"), jfm.Point.Y.ToString("0.00"), 0, 0));
-            //    }
-            //}
-
-            //绘制center 对应csv的 top
-
-            //绘制下 对应csv的 left
-
-            return sb.ToString();
+            return ToProcessCsv("", "", 1);
         }
 
         /// <summary>
         /// 翼缘（右面/左面）孔的 Y 偏移量：翼缘面的 Y 原点在该面中线，输出值为 -(孔距/2 - 调整量)。
         /// </summary>
-        private double CsvFlangeOffset() => JwConstants.Kongjing / 2 - Drawing.Export.CsvYAdjust;
+        /// <summary>
+        /// 2026年12月1日 CSV の鋼材名：幅 100 → H-200x100x5.5x8（従来どおり）、幅 200 → H-200x200x8x12
+        /// </summary>
+        private string CsvSteelName() => WidthType == BeamWidthType.W200 ? "H-200x200x8x12" : "H-200x100x5.5x8";
+
+        /// <summary>
+        /// 翼缘（右面/左面）孔的 Y 偏移量：原点在该面中线，输出 -(孔距/2 + 调整量)，即一对孔（间距 56）中下侧的孔。
+        /// 2026年12月1日 幅 200 的梁（H-200x200）也是同样的一对孔、居中于翼缘中线，因此 Y 与幅 100 相同，
+        /// 只是翼缘两侧的余量变大（100 → 各 22、200 → 各 72）。200 只改变钢材名（CsvSteelName）。
+        /// </summary>
+        private double CsvFlangeOffset() => JwConstants.Kongjing / 2 + Drawing.Export.CsvYAdjust;
 
         /// <summary>
         /// 腹板（上面）孔的 Y：原点在面的边缘（规格书第 19 页 ②），= 100 - 孔距/2 + 调整量。
@@ -1486,12 +1491,18 @@ namespace JwShapeCommon
         /// 2026年11月21日 输出某一面的孔行，并去掉完全相同的行（同一位置不重复钻孔）。
         /// 原来的 Distinct(JwHoleMachiningComparint) 按 Id(GUID) 比较，实际不会去掉任何重复。
         /// </summary>
-        private static void AppendCsvHoleLines(StringBuilder sb, IEnumerable<JwHoleMachining> holes, double y)
+        private void AppendCsvHoleLines(StringBuilder sb, IEnumerable<JwHoleMachining> holes, double y, bool flange = false)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var h in holes)
             {
-                var line = h.ToCsvString(y);
+                // 2026年12月10日 非标准孔距（200 胜方的连结端点孔，只在翼缘）：Y = -(孔距/2 + 调整量)、横ピッチ = 孔距
+                // 2026年12月10日 「連結の設定」で手動指定があれば Y 座以降をその値で出力
+                var line = flange && h.HasCustomPitch
+                    ? (Drawing.Export.Winner200LianjieCsv.Manual
+                        ? h.ToCsvStringWithTail(Drawing.Export.Winner200LianjieCsv.ToCsvTail())
+                        : h.ToCsvString(-(h.PairPitch / 2 + Drawing.Export.CsvYAdjust), h.PairPitch))
+                    : h.ToCsvString(y);
                 if (seen.Add(line)) sb.Append(line);
             }
         }
@@ -1503,7 +1514,7 @@ namespace JwShapeCommon
                 var S = xh.ToString("D4");
                 StringBuilder sb = new StringBuilder();
                 sb.Append("START\r\n");
-                sb.Append(string.Format("{0},{1},{2},{3},,, {4}, 0.0, {5}, {6}, 0, 0.0, 0.0\r\n", xh.ToString("D4"), "H-", this.BeamCode, "", "H-200x100x5.5x8", Length, "1"));
+                sb.Append(string.Format("{0},{1}-,{2}-,{3},,, {4}, 0.0, {5}, {6}, 0, 0.0, 0.0\r\n", xh.ToString("D4"), this.GongQu, this.BeamCode, jiebie, CsvSteelName(), Length, "1"));
                 sb.Append("0, 0, 0, , 0, 0\r\n");
                 var rights = JwHoleMachinings.Where(t => t.HasRight).OrderBy(t => t.RelativeStartDistance).ToList();
 
@@ -1518,7 +1529,7 @@ namespace JwShapeCommon
                 sb.Append("右面穴\r\n");
                 if (rights.Count > 0)
                 {
-                    AppendCsvHoleLines(sb, rights, -ry);
+                    AppendCsvHoleLines(sb, rights, -ry, flange: true);
                 }
                 sb.Append("上面穴\r\n");
                 if (tops.Count > 0)
@@ -1528,7 +1539,7 @@ namespace JwShapeCommon
                 sb.Append("左面穴\r\n");
                 if (lefts.Count > 0)
                 {
-                    AppendCsvHoleLines(sb, lefts, -ry);
+                    AppendCsvHoleLines(sb, lefts, -ry, flange: true);
                 }
                 sb.Append("END\r\n");
                 sb.Append("\r\n");
@@ -1665,13 +1676,13 @@ namespace JwShapeCommon
                     {
                         if (this.DirectionType == BeamDirectionType.Horizontal)
                         {
-                            jd.Add(createhole(th.RealLocation, Center + JwConstants.Kongjing / (2 * Drawing.Scale)));
-                            jd.Add(createhole(th.RealLocation, Center - JwConstants.Kongjing / (2 * Drawing.Scale)));
+                            jd.Add(createhole(th.RealLocation, Center + PairHalf(th)));
+                            jd.Add(createhole(th.RealLocation, Center - PairHalf(th)));
                         }
                         else if (this.DirectionType == BeamDirectionType.Vertical)
                         {
-                            jd.Add(createhole(Center + JwConstants.Kongjing / (2 * Drawing.Scale), th.RealLocation));
-                            jd.Add(createhole(Center - JwConstants.Kongjing / (2 * Drawing.Scale), th.RealLocation));
+                            jd.Add(createhole(Center + PairHalf(th), th.RealLocation));
+                            jd.Add(createhole(Center - PairHalf(th), th.RealLocation));
                         }
                     }
                 }   
@@ -1685,19 +1696,26 @@ namespace JwShapeCommon
                     {
                         if (this.DirectionType == BeamDirectionType.Horizontal)
                         {
-                            jd.Add(createhole(bh.RealLocation, Center - JwConstants.Kongjing / (2 * Drawing.Scale)));
-                            jd.Add(createhole(bh.RealLocation, Center + JwConstants.Kongjing / (2 * Drawing.Scale)));
+                            jd.Add(createhole(bh.RealLocation, Center - PairHalf(bh)));
+                            jd.Add(createhole(bh.RealLocation, Center + PairHalf(bh)));
                         }
                         else if (this.DirectionType == BeamDirectionType.Vertical)
                         {
-                            jd.Add(createhole(Center - JwConstants.Kongjing / (2 * Drawing.Scale), bh.RealLocation));
-                            jd.Add(createhole(Center + JwConstants.Kongjing / (2 * Drawing.Scale), bh.RealLocation));
+                            jd.Add(createhole(Center - PairHalf(bh), bh.RealLocation));
+                            jd.Add(createhole(Center + PairHalf(bh), bh.RealLocation));
                         }
                     }
                 }
             }
             return jd;
         }
+
+        /// <summary>
+        /// 2026年12月10日 一对孔的半间距（图面单位）：标准列为原来的 Kongjing/2，
+        /// 非标准孔距（200 胜方的连结端点孔）为 PairPitch/2（默认 78）。
+        /// </summary>
+        private double PairHalf(JwHoleMachining m) =>
+            (m.HasCustomPitch ? m.PairPitch : JwConstants.Kongjing) / (2 * Drawing.Scale);
 
         private JwwEnko createhole(double x, double y)
         {
@@ -1725,9 +1743,11 @@ namespace JwShapeCommon
             if(this.DirectionType!=BeamDirectionType.QingXie)
             {
                 double yconst = 4;
-                double topy = yconst + 2;
+                // 2026年12月1日 フランジ面（右面＝上・左面＝下）の幅は梁の幅（100 → 1、200 → 2。図面単位 = mm / 縮尺 100 相当の固定値）
+                double fw = (int)WidthType / 100d;
+                double topy = yconst + 1 + fw;          // 上フランジ面の上端（幅 100 のとき従来どおり 6）
                 double centery = yconst - yconst;
-                double bottomy = -yconst - 2;
+                double bottomy = -yconst - 2;           // 下フランジ面の上端（下端は bottomy - fw）
                 double beamstartx = 0;
                 var hodu = JwConstants.Lianghoudu / Drawing.Scale;
                 List<JwwData> jd = new List<JwwData>();
@@ -1739,13 +1759,13 @@ namespace JwShapeCommon
                 double constoffsetx = bms;
                 //top
                 jd.Add(DrawSen(beamstartx, topy, true, lg));
-                jd.Add(DrawSen(beamstartx, topy, false, 1));
-                jd.Add(DrawSen(beamstartx, topy - 1, true, lg));
-                jd.Add(DrawSen(lg, topy, false, 1));
-                var centertopy = topy - 1d / 2;
+                jd.Add(DrawSen(beamstartx, topy, false, fw));
+                jd.Add(DrawSen(beamstartx, topy - fw, true, lg));
+                jd.Add(DrawSen(lg, topy, false, fw));
+                var centertopy = topy - fw / 2;
                 jd.Add(DrawSen(beamstartx, centertopy - hodu / 2, true, lg, 2));
                 jd.Add(DrawSen(beamstartx, centertopy + hodu / 2, true, lg, 2));
-                var tdrawy = topy - 0.5;
+                var tdrawy = topy - fw / 2;
 
                 //center
                 jd.Add(DrawSen(beamstartx, centery, true, lg));
@@ -1773,10 +1793,10 @@ namespace JwShapeCommon
 
                 //bottom
                 jd.Add(DrawSen(beamstartx, bottomy, true, lg));
-                jd.Add(DrawSen(beamstartx, bottomy, false, 1));
-                jd.Add(DrawSen(beamstartx, bottomy - 1, true, lg));
-                jd.Add(DrawSen(lg, bottomy, false, 1));
-                var centerbottomy = bottomy - 1d / 2;
+                jd.Add(DrawSen(beamstartx, bottomy, false, fw));
+                jd.Add(DrawSen(beamstartx, bottomy - fw, true, lg));
+                jd.Add(DrawSen(lg, bottomy, false, fw));
+                var centerbottomy = bottomy - fw / 2;
                 jd.Add(DrawSen(beamstartx, centerbottomy - hodu / 2, true, lg, 2));
                 jd.Add(DrawSen(beamstartx, centerbottomy + hodu / 2, true, lg, 2));
                 foreach (var jhm in this.JwHoleMachinings)
@@ -1796,7 +1816,7 @@ namespace JwShapeCommon
                 }
 
                 //梁长度显示
-                double lcdbottomy = bottomy - yconst;
+                double lcdbottomy = bottomy - (fw - 1) - yconst; // 下フランジ面が広い分だけ下げる
                 jd.Add(chuizhifuzhuxian(beamstartx, lcdbottomy, yconst * 0.9));
                 jd.Add(chuizhifuzhuxian(lg, lcdbottomy, yconst * 0.9));
                 jd.AddRange(showprexindistance(beamstartx, lg, lcdbottomy));
@@ -2068,7 +2088,7 @@ namespace JwShapeCommon
                         JWPoint endp = new JWPoint(beam.QieGePoints[i].X, beam.TopLeft.Y);
                         var nb = new JwBeam(beam, startp, endp, qieges.Contains(startp.X), qieges.Contains(endp.X));
                         JwQiegeZu qiegeZu = new JwQiegeZu { Qiegezb = endp.X, RJwBeam = nb };
-                        var pre = beam.jwQiegeZus.Last();
+                        var pre = beam.jwQiegeZus.LastOrDefault();
                         if (pre != null)
                         {
                             pre.AJwBeam = nb;
@@ -2081,7 +2101,7 @@ namespace JwShapeCommon
                     }
                     JWPoint enddp = beam.TopRight;
                     var edp = new JwBeam(beam, startp, enddp, true, false);
-                    var pres = beam.jwQiegeZus.Last();
+                    var pres = beam.jwQiegeZus.LastOrDefault();
                     if (pres != null)
                     {
                         pres.AJwBeam = edp;
@@ -2106,7 +2126,7 @@ namespace JwShapeCommon
                         int t = i + 1;
                         nb.BeamCode = beam.BeamCode + "-" + t.ToString();
                         JwQiegeZu qiegeZu = new JwQiegeZu { Qiegezb = endp.X, RJwBeam = nb };
-                        var pre = beam.jwQiegeZus.Last();
+                        var pre = beam.jwQiegeZus.LastOrDefault();
                         if (pre != null)
                         {
                             pre.AJwBeam = nb;
@@ -2119,7 +2139,7 @@ namespace JwShapeCommon
                     JWPoint enddp = beam.TopLeft;
                     var endbeam = new JwBeam(beam, startp, enddp, true, false);
                     endbeam.BeamCode = beam.BeamCode + "-" + (beam.QieGePoints.Count + 1).ToString();
-                    var pres = beam.jwQiegeZus.Last();
+                    var pres = beam.jwQiegeZus.LastOrDefault();
                     if (pres != null)
                     {
                         pres.AJwBeam = endbeam;
@@ -2263,7 +2283,7 @@ namespace JwShapeCommon
                         var endx= beam.QieGePoints[i].X;
                         var nb = new JwBeam(beam, startx, endx, qieges.Contains(startx), qieges.Contains(endx));
                         JwQiegeZu qiegeZu = new JwQiegeZu { Qiegezb = endx, RJwBeam = nb };
-                        var pre = beam.jwQiegeZus.Last();
+                        var pre = beam.jwQiegeZus.LastOrDefault();
                         if (pre != null)
                         {
                             pre.AJwBeam = nb;
@@ -2311,7 +2331,7 @@ namespace JwShapeCommon
                     var endright=beam.TopRight.X;
                     var edp = new JwBeam(beam, startx, endright, true, false);
                     edp.ParentBeam = beam;
-                    var pres = beam.jwQiegeZus.Last();
+                    var pres = beam.jwQiegeZus.LastOrDefault();
                     if (pres != null)
                     {
                         pres.AJwBeam = edp;
@@ -2339,7 +2359,7 @@ namespace JwShapeCommon
                         int t = i + 1;
                         nb.BeamCode = beam.BeamCode + "-" + t.ToString();
                         JwQiegeZu qiegeZu = new JwQiegeZu { Qiegezb = endy, RJwBeam = nb };
-                        var pre = beam.jwQiegeZus.Last();
+                        var pre = beam.jwQiegeZus.LastOrDefault();
                         if (pre != null)
                         {
                             pre.AJwBeam = nb;
@@ -2371,7 +2391,7 @@ namespace JwShapeCommon
                     var endtop=beam.TopLeft.Y;
                     var endbeam = new JwBeam(beam, starty, endtop, true, false);
                     endbeam.BeamCode = beam.BeamCode + "-" + (beam.QieGePoints.Count + 1).ToString();
-                    var pres = beam.jwQiegeZus.Last();
+                    var pres = beam.jwQiegeZus.LastOrDefault();
                     if (pres != null)
                     {
                         pres.AJwBeam = endbeam;

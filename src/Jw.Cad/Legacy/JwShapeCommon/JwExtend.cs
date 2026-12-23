@@ -1,17 +1,10 @@
-using JwShapeCommon.Compat; // 旧版 using Sunny.UI 带来的 First()/Last() 语义，见 SunnyCollectionsCompat
 using JwCore;
-using JwShapeCommon.Jwbase;
 using JwShapeCommon.Model;
 using JwwHelper;
 using NetTopologySuite.Geometries;
-using System;
-using System.Collections.Generic;
+using Point = NetTopologySuite.Geometries.Point;
 using System.ComponentModel;
 //using System.Drawing;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace JwShapeCommon
 {
@@ -98,14 +91,25 @@ namespace JwShapeCommon
                 JWPoint lb = new JWPoint(data.LastLocation!.X, data.LastLocation!.Y);
                 double ds = data.CenterWidth.HasValue ? data.CenterWidth.Value : 0;
                 JwPillar pillar = new JwPillar(drawing, la, lb, ds);
-                return pillar;
+                return CopyPillarInfo(pillar, data);
             }
             else
             {
                 JWPoint l = new JWPoint(data.Location.X, data.Location.Y);
                 JwPillar pillar = new JwPillar(drawing, l, l, 0);
-                return pillar;
+                return CopyPillarInfo(pillar, data);
             }
+        }
+
+        /// <summary>
+        /// 2026年12月1日 Id・番号・Tagg を引き継ぐ（原来没有设置 Id，图上的柱与柱一览的数据无法对应，点击一览不能高亮）
+        /// </summary>
+        private static JwPillar CopyPillarInfo(JwPillar pillar, JwPillarData data)
+        {
+            if (!string.IsNullOrEmpty(data.Id)) pillar.Id = data.Id;
+            pillar.PillarCode = data.PillarCode ?? "";
+            pillar.TagName = data.TaggTitle;
+            return pillar;
         }
 
         /// <summary>
@@ -177,11 +181,8 @@ namespace JwShapeCommon
                 KongNum = data.KongNum,
                 Location = new JWPoint(data.Location.X, data.Location.Y),
                 IsMachining = data.IsMachining,
+                PairPitch = data.PairPitch > 0 ? data.PairPitch : JwConstants.EllipseSpacing, // 2026年12月10日
             };
-            if (data.HasBhLinkHole)
-            {
-                int i = 0;
-            }
             return hole;
         }
 
@@ -285,7 +286,10 @@ namespace JwShapeCommon
                     jwbm.GongQu = bm.GongQu;
                     jwbm.HasBFG = bm.HasBFG;
                     jwbm.BaiFangGTBDistance = bm.BaiFangGTBDistance;
+                    jwbm.CopyWidthFrom(bm);
                     jwbm.InitialBeamCode = bm.InitialBeamCode;
+                    jwbm.RawInitialBeamCode = bm.RawInitialBeamCode;
+                    jwbm.IsDodaiShifted = bm.IsDodaiShifted;
                     jwbm.HasCsv = bm.HasCsv;
                     jwbm.Jiaodu = bm.Jiaodu;
                     jwbm.CenterPoint = new JWPoint(bm.CenterPoint!.X, bm.CenterPoint!.Y);
@@ -436,7 +440,10 @@ namespace JwShapeCommon
             jwbm.GongQu = bm.GongQu;
             jwbm.HasBFG = bm.HasBFG;
             jwbm.BaiFangGTBDistance = bm.BaiFangGTBDistance;
+            jwbm.CopyWidthFrom(bm);
             jwbm.InitialBeamCode = bm.InitialBeamCode;
+            jwbm.RawInitialBeamCode = bm.RawInitialBeamCode;
+            jwbm.IsDodaiShifted = bm.IsDodaiShifted;
             jwbm.HasCsv = bm.HasCsv;
             //jwbm.HasEndSide=bm.has
             if (bm.JwHoles.Count > 0)
@@ -531,37 +538,8 @@ namespace JwShapeCommon
     bool returnHole)
         {
             // ① HoleCreateFrom → HasTop/HasCenter/HasBottom 映射表
-            (bool top, bool center, bool bottom) GetFlags(HoleCreateFrom from)
-            {
-                if (beam.Drawing.Settings.MinimalStrategy)
-                {
-                    return from switch
-                    {
-                        HoleCreateFrom.Pillar => (true, true, false),
-                        HoleCreateFrom.DownPillar => (false, true, true),
-                        HoleCreateFrom.JieChu => (false, true, false),
-                        HoleCreateFrom.JieChuG => (false, true, false),
-                        HoleCreateFrom.FengeJ => (false, true, false),
-                        HoleCreateFrom.AddedHole => (true, false, false),
-                        _ => (false, false, false)
-                    };
-                }
-                else
-                {
-                    return from switch
-                    {
-                        HoleCreateFrom.Pillar => (true, true, false),
-                        HoleCreateFrom.DownPillar => (false, true, true),
-                        HoleCreateFrom.JieChu => (true, true, true),
-                        HoleCreateFrom.JieChuG => (false, true, false),
-                        HoleCreateFrom.FengeJ => (false, true, false),
-                        HoleCreateFrom.AddedHole => (true, false, false),
-                        _ => (false, false, false)
-                    };
-                }
-            }
-
-            var flags = GetFlags(createFrom);
+            // 2026年12月1日 改为可配置（HoleFlagRules，全局；既定值与原写死的表相同）
+            var flags = beam.Drawing.Settings.Rules.HoleFlags(beam.Drawing.Settings.MinimalStrategy, createFrom);
 
             // ② 查找是否已有 hole
             var existing = beam.Holes.FirstOrDefault(t => t.Location.IsEqualsWithError(location, beam.Drawing.Scale));

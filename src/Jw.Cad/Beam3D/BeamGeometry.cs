@@ -58,7 +58,12 @@ namespace Jw.Cad.Beam3D
             {
                 result.Add(PlaceOne(p, h, h.Y, false));
                 if (pairPitch > 0 && h.VerticalCount == 1)
-                    result.Add(PlaceOne(p, h, h.Y + pairPitch, true));
+                {
+                    // フランジ行で横穴数 1・横ピッチ > 0（200 勝方の連結端点孔）は、横ピッチを対の間隔にする
+                    bool flange = h.Face is CsvFace.Right or CsvFace.Left;
+                    double pitch = flange && h.HorizontalCount == 1 && h.HorizontalPitch > 0 ? h.HorizontalPitch : pairPitch;
+                    result.Add(PlaceOne(p, h, h.Y + pitch, true));
+                }
             }
             return result;
         }

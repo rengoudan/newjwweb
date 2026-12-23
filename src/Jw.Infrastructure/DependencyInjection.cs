@@ -27,6 +27,7 @@ public static class DependencyInjection
 
         services.AddScoped<IAuditLogger, AuditLogger>();
         services.AddSingleton<Jw.Application.Budgets.IQuotationExporter, Export.QuotationExporter>();
+        services.AddSingleton<Jw.Application.Floors.IBeamListExporter, Export.BeamListExporter>();
 
         // 文件保存与图纸解析（后台任务）
         services.AddOptions<Files.StorageOptions>().BindConfiguration("Storage");

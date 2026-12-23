@@ -38,12 +38,19 @@
                     @L["図面を選ぶと、線色や K 柱の種類などの解析設定は図面から自動で決めて解析します。解析が終わったら階名を決めて保存します。"]
                 </MudText>
 
+                @if (_ctx.CustomerSettings is null)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">@string.Format(L["顧客「{0}」の解析設定は未登録です。図面から推定して解析し、保存したときに使った設定を顧客の解析設定として登録します。"], _ctx.CustomerName)</MudAlert>
+                }
+                else
+                {
                 <MudExpansionPanels Elevation="0" Outlined="true" Dense="true">
                     <MudExpansionPanel Text="@string.Format(L["顧客「{0}」の解析設定"], _ctx.CustomerName)">
-                        <SettingSummary Setting="_ctx.CustomerSettings!" />
+                        <SettingSummary Setting="_ctx.CustomerSettings" />
                         <MudText Typo="Typo.caption" Color="Color.Secondary">@L["変更する場合は顧客画面の「解析設定」から行ってください。"]</MudText>
                     </MudExpansionPanel>
                 </MudExpansionPanels>
+                }
             </MudStack>
         }
         else

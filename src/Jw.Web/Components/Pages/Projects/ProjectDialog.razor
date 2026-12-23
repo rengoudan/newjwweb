@@ -17,14 +17,11 @@
                                   Variant="Variant.Outlined" Margin="Margin.Dense" AutoFocus="true" />
                     <MudTextField @bind-Value="_model.SiteAddress" For="() => _model.SiteAddress" Label="@L["建設現場住所"]" Required="true"
                                   Variant="Variant.Outlined" Margin="Margin.Dense" />
-                    <MudSelect T="Guid?" @bind-Value="_model.CustomerId" For="() => _model.CustomerId" Label="@L["顧客"]" Required="true"
-                               Variant="Variant.Outlined" Margin="Margin.Dense" AnchorOrigin="Origin.BottomCenter"
-                               HelperText="@L["顧客の解析設定が図面の解析に使われます。"]">
-                        @foreach (var c in _customers)
-                        {
-                            <MudSelectItem T="Guid?" Value="c.Id">@c.Name</MudSelectItem>
-                        }
-                    </MudSelect>
+                    @* 一覧から選ぶほか、新しい名前を入力できる（一致する顧客が無ければ保存時に追加する。旧版と同じ） *@
+                    <MudAutocomplete T="string" Value="_model.NewCustomerName" ValueChanged="SetCustomer" For="() => _model.NewCustomerName" Label="@L["顧客"]" Required="true"
+                                     SearchFunc="SearchCustomers" CoerceValue="true" MaxItems="null" ShowProgressIndicator="false"
+                                     Placeholder="@L["選択、または新しい顧客名を入力"]" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                     HelperText="@CustomerHelp" HelperTextOnFocus="false" />
                     <MudNumericField T="int" @bind-Value="_model.FloorQuantity" For="() => _model.FloorQuantity" Label="@L["階数"]"
                                      Min="@Math.Max(1, _model.ParsedQuantity)" Max="200" Variant="Variant.Outlined" Margin="Margin.Dense"
                                      HelperText="@FloorHelp" />
@@ -50,12 +47,28 @@
         ? string.Format(L["取り込める図面の階数の上限です。取り込み済み {0} 階より少なくはできません。"], _model.ParsedQuantity)
         : L["取り込める図面の階数の上限です。"];
 
+    private string CustomerHelp => _model is { CustomerId: null } m && !string.IsNullOrWhiteSpace(m.NewCustomerName)
+        ? string.Format(L["一覧に無いので、保存時に顧客「{0}」を追加します（解析設定は顧客管理で行ってください）。"], m.NewCustomerName.Trim())
+        : L["顧客の解析設定が図面の解析に使われます。"];
+
+    private void SetCustomer(string? name)
+    {
+        _model!.NewCustomerName = name;
+        _model.CustomerId = _customers.FirstOrDefault(c => c.Name == name?.Trim())?.Id;
+    }
+
+    private Task<IEnumerable<string>> SearchCustomers(string? text, CancellationToken ct) =>
+        // 選択済みの名前のまま開いたときは全件を出す
+        Task.FromResult(_customers.Select(c => c.Name)
+            .Where(n => string.IsNullOrWhiteSpace(text) || text == _model?.NewCustomerName || n.Contains(text.Trim(), StringComparison.OrdinalIgnoreCase)));
+
     protected override async Task OnInitializedAsync()
     {
         var ok = await Ui.RunAsync(async () =>
         {
             _customers = await Service.CustomerLookupAsync();
             _model = ProjectId is null ? new ProjectInput() : await Service.GetForEditAsync(ProjectId.Value);
+            _model.NewCustomerName = _customers.FirstOrDefault(c => c.Id == _model.CustomerId)?.Name;
         });
         if (!ok) MudDialog.Cancel();
     }

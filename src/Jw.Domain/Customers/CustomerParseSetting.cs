@@ -43,6 +43,8 @@ public class CustomerParseSetting : AuditedEntity, IAuditable
     public int PickPrecision { get; set; } = 6;
     /// <summary>隙間（旧版既定 120）。</summary>
     public double Gap { get; set; } = 120;
+    /// <summary>勝方が 200mm 梁のときの、勝方と敗方の隙間（mm、既定 5）。勝方が 100mm のときは常に 5。</summary>
+    public double Gap200 { get; set; } = 5;
     /// <summary>縮尺（旧版既定 100）。</summary>
     public double Scale { get; set; } = 100;
 

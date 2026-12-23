@@ -419,6 +419,11 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.Property<double>("Gap")
                         .HasColumnType("float");
 
+                    b.Property<double>("Gap200")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("float")
+                        .HasDefaultValue(5.0);
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("bit");
 
@@ -647,6 +652,9 @@ namespace Jw.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("BeamWidth")
+                        .HasColumnType("int");
+
                     b.Property<Guid>("CategoryId")
                         .HasColumnType("uniqueidentifier");
 
@@ -793,6 +801,31 @@ namespace Jw.Infrastructure.Persistence.Migrations
                         .HasFilter("[IsDeleted] = 0");
 
                     b.ToTable("MaterialCategories", (string)null);
+                });
+
+            modelBuilder.Entity("Jw.Domain.Projects.DodaiBeamCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BeamCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SortNo")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "BeamCode")
+                        .IsUnique();
+
+                    b.ToTable("DodaiBeamCodes", (string)null);
                 });
 
             modelBuilder.Entity("Jw.Domain.Projects.DrawingStyle", b =>
@@ -1059,6 +1092,9 @@ namespace Jw.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<bool>("NoDodaiBeamCode")
+                        .HasColumnType("bit");
+
                     b.Property<int>("ParsedQuantity")
                         .HasColumnType("int");
 
@@ -1086,6 +1122,32 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.HasIndex("Name");
 
                     b.ToTable("Projects", (string)null);
+                });
+
+            modelBuilder.Entity("Jw.Domain.Projects.ProjectView3D", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<double?>("FloorHeight")
+                        .HasColumnType("float");
+
+                    b.Property<string>("FloorOrderJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("ModifiedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("ModifiedByName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("OffsetsJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("ProjectId");
+
+                    b.ToTable("ProjectViews3D", (string)null);
                 });
 
             modelBuilder.Entity("JwCore.JwAddedHoleMarkData", b =>
@@ -1191,6 +1253,11 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.Property<double>("EndCenter")
                         .HasColumnType("float");
 
+                    b.Property<double>("EndGOffset")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("float")
+                        .HasDefaultValue(55.0);
+
                     b.Property<int>("EndTelosType")
                         .HasColumnType("int");
 
@@ -1204,6 +1271,9 @@ namespace Jw.Infrastructure.Persistence.Migrations
                         .HasColumnType("bit");
 
                     b.Property<bool>("HasCsv")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("HasDroppedGExtraHole")
                         .HasColumnType("bit");
 
                     b.Property<bool>("HasEndSide")
@@ -1220,6 +1290,9 @@ namespace Jw.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("InitialBeamCode")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsDodaiShifted")
+                        .HasColumnType("bit");
 
                     b.Property<bool>("IsParentBeam")
                         .HasColumnType("bit");
@@ -1244,8 +1317,18 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.Property<int>("QieGeCount")
                         .HasColumnType("int");
 
+                    b.Property<string>("RawInitialBeamCode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValue("");
+
                     b.Property<double>("Scale")
                         .HasColumnType("float");
+
+                    b.Property<double>("SectionWidth")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("float")
+                        .HasDefaultValue(100.0);
 
                     b.Property<int>("Seq")
                         .HasColumnType("int");
@@ -1253,11 +1336,21 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.Property<double>("StartCenter")
                         .HasColumnType("float");
 
+                    b.Property<double>("StartGOffset")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("float")
+                        .HasDefaultValue(55.0);
+
                     b.Property<int>("StartTelosType")
                         .HasColumnType("int");
 
                     b.Property<double>("Width")
                         .HasColumnType("float");
+
+                    b.Property<int>("WidthType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(100);
 
                     b.Property<double>("XXLength")
                         .HasColumnType("float");
@@ -1455,6 +1548,11 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.Property<string>("Location")
                         .HasMaxLength(80)
                         .HasColumnType("nvarchar(80)");
+
+                    b.Property<double>("PairPitch")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("float")
+                        .HasDefaultValue(56.0);
 
                     b.Property<double>("Scale")
                         .HasColumnType("float");
@@ -1821,6 +1919,17 @@ namespace Jw.Infrastructure.Persistence.Migrations
                     b.Navigation("Category");
                 });
 
+            modelBuilder.Entity("Jw.Domain.Projects.DodaiBeamCode", b =>
+                {
+                    b.HasOne("Jw.Domain.Projects.Project", "Project")
+                        .WithMany()
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Project");
+                });
+
             modelBuilder.Entity("Jw.Domain.Projects.Floor", b =>
                 {
                     b.HasOne("Jw.Domain.Projects.Project", "Project")
@@ -1847,6 +1956,17 @@ namespace Jw.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("Jw.Domain.Projects.ProjectView3D", b =>
+                {
+                    b.HasOne("Jw.Domain.Projects.Project", "Project")
+                        .WithOne()
+                        .HasForeignKey("Jw.Domain.Projects.ProjectView3D", "ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Project");
                 });
 
             modelBuilder.Entity("JwCore.JwBeamVerticalData", b =>

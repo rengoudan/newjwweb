@@ -11,7 +11,7 @@ namespace Jw.Cad.Parsing;
 /// （旧版 jwtest の ParseTrials.cs の TrialSettings を移植。静的な JwFileConsts を使わず、ParseOptions に写して解析する。）
 /// </summary>
 public sealed record TrialSettings(int Beam, int Pillar, PillarDrawingMethod PillarMethod, int Cutting, PillarDrawingMethod CuttingMethod,
-                                   int DownPillar, int Lianjie, LianjieParsingMethod LianjieMethod = LianjieParsingMethod.OnBeam)
+                                   int DownPillar, int Lianjie, LianjieParsingMethod LianjieMethod = LianjieParsingMethod.OnBeam, int AddedHole = -1)
 {
     public static string LianjieMethodName(LianjieParsingMethod m) => m == LianjieParsingMethod.CenterPoint ? "通り芯交点" : "梁端部";
 
@@ -23,6 +23,7 @@ public sealed record TrialSettings(int Beam, int Pillar, PillarDrawingMethod Pil
         ColorRoles.DownPillar => this with { DownPillar = color },
         ColorRoles.Lianjie => this with { Lianjie = color },
         ColorRoles.Beam => this with { Beam = color },
+        ColorRoles.AddedHole => this with { AddedHole = color },
         _ => this,
     };
 
@@ -32,6 +33,7 @@ public sealed record TrialSettings(int Beam, int Pillar, PillarDrawingMethod Pil
         ColorRoles.Cutting => (Cutting, CuttingMethod),
         ColorRoles.DownPillar => (DownPillar, null),
         ColorRoles.Lianjie => (Lianjie, null),
+        ColorRoles.AddedHole => (AddedHole, null),
         _ => (Beam, null),
     };
 
@@ -46,11 +48,12 @@ public sealed record TrialSettings(int Beam, int Pillar, PillarDrawingMethod Pil
         DownPillarColor = DownPillar,
         BraceColor = Lianjie,
         BraceOrigin = LianjieMethod,
+        ExtraHoleColor = AddedHole >= 0 ? AddedHole : basis.ExtraHoleColor, // -1（推定なし）は指定された設定のまま
     };
 
     /// <summary>解析設定から試行の値を作る。</summary>
     public static TrialSettings From(ParseOptions o) => new(
-        o.BeamColor, o.PillarColor, o.PillarRecognition, o.SplitColor, o.SplitRecognition, o.DownPillarColor, o.BraceColor, o.BraceOrigin);
+        o.BeamColor, o.PillarColor, o.PillarRecognition, o.SplitColor, o.SplitRecognition, o.DownPillarColor, o.BraceColor, o.BraceOrigin, o.ExtraHoleColor);
 }
 
 /// <summary>1 回の解析結果の件数。</summary>
@@ -165,6 +168,8 @@ public sealed class ParseTrials
     {
         if (inference == null) return saved ?? baseline;
         var s = saved ?? baseline;
+        // 追加の穴は図面の推定（梁中心線上の × が 2 色のとき少ない方）に従う。顧客設定には保存していないので推定をそのまま使う
+        if (inference[ColorRoles.AddedHole] is { Color: >= 0 } added) s = s with { AddedHole = added.Color };
         foreach (var role in TrialRoles)
         {
             var top = inference[role];
@@ -177,6 +182,13 @@ public sealed class ParseTrials
                 continue;
             }
             if (!hasTop) continue;
+            // 顧客設定の下階柱が、図面では追加の穴の色（同じ × の形）なら、図面の下階柱に差し替える
+            if (role == ColorRoles.DownPillar && sc >= 0 && sc == s.AddedHole)
+            {
+                s = s.With(role, topValue.Item1, topValue.Item2);
+                notes?.Add($"{role}：{savedLabel} lc{sc} はこの図面では追加の穴の色のため、推定 {Name(topValue.Item1, topValue.Item2)}（{top!.Evidence}）を使用");
+                continue;
+            }
             if (sc >= 0)
             {
                 if (inference.SupportOf(role, sc) >= MinSupport(role)) continue;
@@ -414,23 +426,27 @@ public sealed class ParseTrials
                 foreach (var m in new[] { PillarDrawingMethod.Line, PillarDrawingMethod.Shape })
                     Add(color, m, "別の描き方");
         }
+        // 下階柱の候補から追加の穴の色を外す（同じ × の形なので、件数の多い方の色で誤って試さない）
+        if (role == ColorRoles.DownPillar && start.AddedHole >= 0) list.RemoveAll(x => x.Color == start.AddedHole);
         return list.Select(x => (x.Color, x.Method, string.Join("・", x.Sources), x.Evidence)).ToList();
     }
 
     /// <summary>
-    /// 上限時間つきの試行。解析は別スレッドで行い、時間内に終わらなければ失敗として次の候補へ進む
-    /// （FloorParser は中止できないので、そのスレッドは背景で完了まで走らせる。静的状態を持たないので他の解析には影響しない）。
+    /// 上限時間つきの試行。解析は別スレッドで行い、時間内に終わらなければ中止を伝え、失敗として次の候補へ進む
+    /// （中止を確認しない処理の途中なら背景で走り続けるが、静的状態を持たないので他の解析には影響しない）。
     /// </summary>
     static TrialResult TrialWithTimeout(string path, string floorName, ParseOptions baseOptions, string role, TrialSettings s,
                                         int color, PillarDrawingMethod? method, string source, string evidence, TimeSpan timeout, ILogger? logger)
     {
         TrialResult? result = null;
-        var thread = new Thread(() => result = Trial(path, floorName, baseOptions, role, s, color, method, source, evidence, logger))
+        var cts = new CancellationTokenSource(); // 打ち切ったスレッドが後から参照するので Dispose しない
+        var thread = new Thread(() => result = Trial(path, floorName, baseOptions, role, s, color, method, source, evidence, logger, cts.Token))
         {
             IsBackground = true, Name = "ParseTrial",
         };
         thread.Start();
         if (thread.Join(timeout) && result != null) return result;
+        cts.Cancel();
         logger?.LogWarning("試行解析 {Role} {Value} が {Sec} 秒で終わらないため中止 file={File}",
             role, Name(color, method), timeout.TotalSeconds, Path.GetFileName(path));
         return new TrialResult
@@ -441,16 +457,18 @@ public sealed class ParseTrials
     }
 
     static TrialResult Trial(string path, string floorName, ParseOptions baseOptions, string role, TrialSettings s, int color,
-                             PillarDrawingMethod? method, string source, string evidence, ILogger? logger)
+                             PillarDrawingMethod? method, string source, string evidence, ILogger? logger, CancellationToken cancellation)
     {
         var sw = Stopwatch.StartNew();
         try
         {
-            var result = FloorParser.Parse(path, floorName, s.Apply(baseOptions), null, logger);
+            var result = FloorParser.Parse(path, floorName, s.Apply(baseOptions), null, logger, cancellation);
+            // 連結を別の方式で識別できた場合は、その方式を採用候補の設定にする
+            if (result.BraceOriginUsed is { } used && used != s.LianjieMethod) s = s with { LianjieMethod = used };
             return new TrialResult
             {
                 Role = role, Color = color, Method = method, Source = source, Evidence = evidence, Settings = s,
-                Metrics = Measure(result), ElapsedMs = sw.ElapsedMilliseconds,
+                Metrics = result.Metrics, ElapsedMs = sw.ElapsedMilliseconds,
             };
         }
         catch (Exception ex)
@@ -464,23 +482,18 @@ public sealed class ParseTrials
     }
 
     /// <summary>
-    /// 解析結果の件数。梁の上の柱は「柱の中心が梁の範囲（外接矩形）の中にある」で数える
-    /// （旧版は梁の輪郭の多角形で判定していたため、梁の端部付近の柱は旧版より少なく数えることがある）。
+    /// 解析結果の件数。柱は「柱心がすべて梁の上にある」ものを梁上の柱と数える（K 柱は 2 つの柱心とも）。
     /// </summary>
-    public static TrialMetrics Measure(FloorParseResult r)
+    public static TrialMetrics Measure(JwFileHandle h)
     {
-        var beams = r.Beams.Where(b => !b.IsParentBeam).ToList();
-        var boxes = beams.Where(b => b.Location is not null)
-            .Select(b => (X1: Math.Min(b.Location!.X, b.Location.X + b.Width), Y1: Math.Min(b.Location.Y, b.Location.Y + b.Height),
-                          X2: Math.Max(b.Location.X, b.Location.X + b.Width), Y2: Math.Max(b.Location.Y, b.Location.Y + b.Height)))
-            .ToList();
-        int onBeam = r.Pillars.Count(p =>
+        var pillars = h.Pillars ?? new List<JwPillar>();
+        int onBeam = pillars.Count(p =>
         {
-            var c = p.CenterLocation ?? p.Location;
-            return c is not null && boxes.Any(b => c.X >= b.X1 - 1 && c.X <= b.X2 + 1 && c.Y >= b.Y1 - 1 && c.Y <= b.Y2 + 1);
+            var centers = p.BaseType == PillarBaseType.KPillar ? new[] { p.PointA, p.PointB } : new[] { p.PointA };
+            return centers.All(c => c != null && h._tempBeams.Any(b => b.Contains(c)));
         });
-        return new TrialMetrics(beams.Count, r.Pillars.Count, r.Pillars.Count(p => p.BaseType == PillarBaseType.KPillar), onBeam,
-                                r.Cuttings.Count, r.DownPillars.Count, r.Lianjies.Count);
+        return new TrialMetrics(h.Beams.Count(b => !b.IsParentBeam), pillars.Count, h.KPillarCount, onBeam,
+                                h.Directeds.Count, h.DownPillarMarkCount, h.LianjieSingles.Count);
     }
 
     public static string Name(int color, PillarDrawingMethod? method) =>

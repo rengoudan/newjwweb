@@ -1,0 +1,201 @@
+@page "/projects/{Id:guid}/beams"
+@attribute [Authorize(Policy = Permissions.Projects.View)]
+@using Jw.Application.Floors
+@inject BeamStatsService Service
+@inject IDialogService Dialogs
+@inject UiRunner Ui
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+@* 梁統計（旧版 ShowAllBeams）：工事全体の梁を梁番号ごとに集計する *@
+<PageTitle>@L["梁統計"]</PageTitle>
+
+<MudBreadcrumbs Items="_crumbs" Class="px-0 pt-0 pb-2" />
+
+@if (_stats is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <PageHeader Title="@L["梁統計"]" Description="@Summary">
+        <Actions>
+            @if (CurrentUser.HasPermission(Permissions.Projects.Export))
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download"
+                           Disabled="_exporting || _stats.Rows.Count == 0" OnClick="ExportAsync">@L["Excel 出力"]</MudButton>
+            }
+        </Actions>
+    </PageHeader>
+
+    <MudGrid Spacing="3">
+        <MudItem xs="12" lg="8">
+            <MudPaper Class="jw-card" Elevation="0">
+                <div class="jw-toolbar">
+                    <MudTextField @bind-Value="_search" Placeholder="@L["梁番号で絞り込み"]" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                                  Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Class="jw-search" />
+                    <MudSelect T="string" @bind-Value="_floor" Label="@L["階"]" Variant="Variant.Outlined" Margin="Margin.Dense" Class="ml-3" Style="max-width:160px" AnchorOrigin="Origin.BottomCenter">
+                        <MudSelectItem T="string" Value="@("")">@L["すべて"]</MudSelectItem>
+                        @foreach (var f in _stats.Floors)
+                        {
+                            <MudSelectItem T="string" Value="@f.Name">@f.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudSwitch T="bool" @bind-Value="_onlyCheck" Color="Color.Warning" Label="@L["要確認のみ"]" Class="ml-3" />
+                </div>
+                <MudTable T="BeamStatsRow" Items="Rows" Dense="true" Hover="true" Elevation="0" Class="jw-table jw-row-link" RowsPerPage="50" HorizontalScrollbar="true"
+                          OnRowClick="e => _selected = e.Item" RowClassFunc="@((r, _) => r.BeamCode == Selected?.BeamCode ? "jw-row-selected" : "")">
+                    <HeaderContent>
+                        <MudTh><MudTableSortLabel T="BeamStatsRow" SortBy="r => r.BeamCode">@L["梁番号"]</MudTableSortLabel></MudTh>
+                        <MudTh>@L["初期梁番号"]</MudTh>
+                        <MudTh Style="text-align:right"><MudTableSortLabel T="BeamStatsRow" SortBy="r => r.BeamCount">@L["本数"]</MudTableSortLabel></MudTh>
+                        @foreach (var f in _stats.Floors)
+                        {
+                            <MudTh Style="text-align:right">@f.Name</MudTh>
+                        }
+                        <MudTh Style="text-align:right"><MudTableSortLabel T="BeamStatsRow" SortBy="r => r.Length">@L["長さ(mm)"]</MudTableSortLabel></MudTh>
+                        <MudTh Style="text-align:right">@L["芯長(mm)"]</MudTh>
+                        <MudTh Style="text-align:right"><MudTableSortLabel T="BeamStatsRow" SortBy="r => r.TotalMeters">@L["総長(m)"]</MudTableSortLabel></MudTh>
+                        <MudTh>@L["端部"]</MudTh>
+                        <MudTh>@L["穴数"]</MudTh>
+                        <MudTh>@L["状態"]</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd><b>@context.BeamCode</b></MudTd>
+                        <MudTd class="jw-sub">@context.InitialBeamCode</MudTd>
+                        <MudTd Style="text-align:right">@context.BeamCount</MudTd>
+                        @foreach (var n in context.FloorCounts)
+                        {
+                            <MudTd Style="text-align:right">@(n > 0 ? n : "")</MudTd>
+                        }
+                        <MudTd Style="text-align:right">@context.Length.ToString("0.#")</MudTd>
+                        <MudTd Style="text-align:right">@context.XXLength.ToString("0.#")</MudTd>
+                        <MudTd Style="text-align:right">@context.TotalMeters.ToString("0.00")</MudTd>
+                        <MudTd>@context.Ends</MudTd>
+                        <MudTd>@context.Holes</MudTd>
+                        <MudTd>
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Text"
+                                     Color="@(context.ShapeMismatch || context.NoHole > 0 ? Color.Error : context.NoCsv > 0 ? Color.Warning : Color.Success)">@context.Status</MudChip>
+                        </MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent><div class="jw-empty-inline">@L["該当する梁がありません。"]</div></NoRecordsContent>
+                    <PagerContent><MudTablePager HideRowsPerPage="true" /></PagerContent>
+                </MudTable>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" lg="4">
+            <MudPaper Class="jw-card pa-4" Elevation="0">
+                <MudText Typo="Typo.h6" Class="mb-2">@L["階別の梁全長"]</MudText>
+                <MudSimpleTable Dense="true" Elevation="0" Class="jw-table jw-nowrap">
+                    <thead><tr><th>@L["階"]</th><th style="text-align:right">@L["本数"]</th><th style="text-align:right">@L["梁全長(m)"]</th><th style="text-align:right">200×100</th><th style="text-align:right">200×200</th></tr></thead>
+                    <tbody>
+                        @foreach (var f in _stats.Floors)
+                        {
+                            <tr><td>@f.Name</td><td style="text-align:right">@f.BeamCount</td><td style="text-align:right">@Meters(f.Length.Total)</td><td style="text-align:right">@Meters(f.Length.W100)</td><td style="text-align:right">@Meters(f.Length.W200)</td></tr>
+                        }
+                        <tr><td><b>@L["合計"]</b></td><td style="text-align:right"><b>@_stats.BeamCount</b></td><td style="text-align:right"><b>@Meters(_stats.Floors.Sum(f => f.Length.Total))</b></td><td style="text-align:right"><b>@Meters(_stats.Floors.Sum(f => f.Length.W100))</b></td><td style="text-align:right"><b>@Meters(_stats.Floors.Sum(f => f.Length.W200))</b></td></tr>
+                    </tbody>
+                </MudSimpleTable>
+            </MudPaper>
+
+            @if (Selected is { } row)
+            {
+                <MudPaper Class="jw-card pa-4 mt-3" Elevation="0">
+                    <MudText Typo="Typo.h6" Class="mb-2">@string.Format(L["梁番号「{0}」の梁（{1} 本）"], row.BeamCode, row.BeamCount)</MudText>
+                    <div style="max-height:46vh;overflow:auto">
+                        <MudSimpleTable Dense="true" Hover="true" Elevation="0" Class="jw-table jw-nowrap">
+                            <thead><tr><th>@L["階"]</th><th>@L["工区"]</th><th>CSV</th><th style="text-align:right">@L["穴"]</th><th>@L["要確認"]</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var m in row.Members)
+                                {
+                                    <tr @key="m.Id">
+                                        <td>@m.FloorName</td>
+                                        <td>@m.GongQu</td>
+                                        <td>@(m.HasCsv ? "○" : "－")</td>
+                                        <td style="text-align:right">@m.Holes</td>
+                                        <td class="jw-text-error">@m.Check</td>
+                                        <td class="jw-row-actions">
+                                            <MudIconButton Icon="@Icons.Material.Outlined.Visibility" Size="Size.Small" title="@L["図・CSV・操作"]" OnClick="() => PreviewAsync(m)" />
+                                            <MudIconButton Icon="@Icons.Material.Outlined.ViewInAr" Size="Size.Small" title="3D" OnClick="() => Show3DAsync(m)" />
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    </div>
+                </MudPaper>
+            }
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private BeamStats? _stats;
+    private List<BreadcrumbItem> _crumbs = [];
+    private string? _search;
+    private string _floor = "";
+    private bool _onlyCheck, _exporting;
+    private BeamStatsRow? _selected;
+
+    private IEnumerable<BeamStatsRow> Rows => _stats!.Rows
+        .Where(r => !_onlyCheck || r.NeedsCheck)
+        .Where(r => _floor == "" || r.Members.Any(m => m.FloorName == _floor))
+        .Where(r => string.IsNullOrWhiteSpace(_search) || r.BeamCode.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || r.InitialBeamCode.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>右側に出す梁番号。選んだ行が絞り込みで消えたら先頭の行。</summary>
+    private BeamStatsRow? Selected => Rows.FirstOrDefault(r => r.BeamCode == _selected?.BeamCode) ?? Rows.FirstOrDefault();
+
+    private string Summary
+    {
+        get
+        {
+            var need = _stats!.Rows.Count(r => r.NeedsCheck);
+            return string.Format(L["{0}：梁種類 {1}・総本数 {2} 本・総長 {3} m・CSV対象 {4} 本"], _stats.ProjectName, _stats.Rows.Count, _stats.BeamCount,
+                       _stats.TotalMeters.ToString("0.00"), _stats.Rows.Sum(r => r.BeamCount - r.NoCsv))
+                   + (need > 0 ? string.Format(L["・要確認 {0} 種類"], need) : "");
+        }
+    }
+
+    private static string Meters(double mm) => (mm / 1000).ToString("#,0.00");
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (!await Ui.RunAsync(async () => _stats = await Service.GetAsync(Id))) { Nav.NavigateTo("/projects"); return; }
+        _crumbs = [new(L["工事一覧"], "/projects"), new(_stats!.ProjectName, $"/projects/{Id}"), new(L["梁統計"], null, disabled: true)];
+    }
+
+    /// <summary>梁の図・CSV・操作。閉じたら集計し直す（工区・CSV 出力・29/35 の変更を反映）。</summary>
+    private async Task PreviewAsync(BeamStatsMember m)
+    {
+        _selected = Selected;
+        var parameters = new DialogParameters<BeamPreviewDialog> { { x => x.FloorId, m.FloorId }, { x => x.BeamId, m.Id } };
+        var dialog = await Dialogs.ShowAsync<BeamPreviewDialog>($"{m.BeamCode}　{m.FloorName}", parameters,
+            new DialogOptions { MaxWidth = MaxWidth.ExtraLarge, FullWidth = true, CloseButton = true });
+        await dialog.Result;
+        await LoadAsync();
+    }
+
+    private Task Show3DAsync(BeamStatsMember m) => Dialogs.ShowAsync<Beam3DDialog>(string.Format(L["梁「{0}」の 3D"], m.BeamCode),
+        new DialogParameters<Beam3DDialog> { { x => x.FloorId, m.FloorId }, { x => x.BeamId, m.Id } },
+        new DialogOptions { MaxWidth = MaxWidth.ExtraLarge, FullWidth = true, CloseButton = true });
+
+    private async Task ExportAsync()
+    {
+        _exporting = true;
+        Jw.Application.Budgets.ExportedFile? file = null;
+        if (await Ui.RunAsync(async () => file = await Service.ExportExcelAsync(Id), L["出力しました。"]))
+        {
+            using var stream = new MemoryStream(file!.Content);
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("jwDownload", file.FileName, streamRef);
+        }
+        _exporting = false;
+    }
+}

@@ -28,7 +28,6 @@ public sealed class ParseJob
     public required string FilePath { get; init; }
     public required ParseOptions Options { get; init; }
     public required Guid? OwnerUserId { get; init; }
-    public Guid? BeamMaterialId { get; init; }
     public required string? OwnerUserName { get; init; }
     public DateTime CreatedAt { get; } = DateTime.UtcNow;
     /// <summary>自動解析（色の推定・試行解析で解析設定を決めてから解析する）。</summary>
@@ -36,6 +35,8 @@ public sealed class ParseJob
     /// <summary>自動解析で参照する画法の記憶と、顧客（保存時に画法を覚える先）。</summary>
     public IReadOnlyList<StyleCandidate> StyleCandidates { get; init; } = [];
     public Guid? CustomerId { get; init; }
+    /// <summary>顧客の解析設定が登録済みか。未登録なら図面の推定だけから解析し、保存時に使った設定を顧客の解析設定として登録する。</summary>
+    public bool HasCustomerSettings { get; init; } = true;
 
     /// <summary>自動解析の結果：画法の指紋・採用した設定・試行結果（保存時に画法の記憶へ覚える。試行していなければ null）。</summary>
     public double[]? Fingerprint { get; private set; }
